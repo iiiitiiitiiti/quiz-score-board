@@ -31,4 +31,6 @@
 ## CSV インポート
 
 - パースは papaparse（`src/lib/csv.js`）。問題データは `{ no, question, answer, note }`
+- 列名は Figma プラグイン「CSV to B5 Frames」と共通（`No, 問題文, 解答, 英語など, 別解, もう1回, 誤答, 補足`）。必須は「問題文」と「解答」だけ。英語など・別解（○：）・もう1回（△：）・誤答（×：）・補足は `note` の1つの文字列にまとめる。以前の形式（`No, Question, Answer, Note`）も読む。列名を変えるときはプラグイン側（`COLUMN_NAMES`）と揃える。経緯は `docs/decisions/002_csv-columns-shared-with-b5-plugin.md`
+- パースの中身は `parseQuestionsText()`（文字列を受ける純粋関数）で、テストは `tests/csv.test.js`
 - インポートエラーは `ui/setImportError` で ErrorBanner に表示する（throw しない）
