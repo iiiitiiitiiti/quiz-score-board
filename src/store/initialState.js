@@ -13,6 +13,11 @@ export const initialState = {
   questionNo: 0, // 終わった問題の数。○で1進む（今の問題は questionNo + 1）
   players: [],
   // [{ id, name, locked, ...PLAY_FIELDS }]（PLAY_FIELDS は src/rules/helpers.js）
+  // チーム戦のルールだけが使う。ほかのルールに変えても残す
+  teams: [],
+  // [{ id, name }]
+  slots: [],
+  // [{ id, teamId, members: [名前], ...PLAY_FIELDS }]
   questions: [],
   // [{ no: string, question: string, answer: string, note: string }]
   currentIndex: 0,

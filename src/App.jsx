@@ -1,9 +1,10 @@
 import { useCallback, useReducer, useEffect, useRef, useState } from 'react';
 import { Undo2, Redo2, Camera, RotateCcw, Trash2 } from 'lucide-react';
-import { appReducer } from './store/reducer.js';
+import { appReducer, canEditTeams } from './store/reducer.js';
 import { loadState, saveState, clearStorage } from './store/persistence.js';
 import ProblemArea from './components/ProblemArea.jsx';
 import ScoreBoard from './components/ScoreBoard.jsx';
+import TeamBoard from './components/TeamBoard.jsx';
 import Toolbar from './components/Toolbar.jsx';
 import QuestionBar from './components/QuestionBar.jsx';
 import ErrorBanner from './components/ErrorBanner.jsx';
@@ -11,7 +12,7 @@ import HelpModal from './components/HelpModal.jsx';
 import WinnerOverlay from './components/WinnerOverlay.jsx';
 import Tooltip from './components/Tooltip.jsx';
 import Toast from './components/Toast.jsx';
-import { getRule } from './rules/index.js';
+import { getRule, playerView, poolKey } from './rules/index.js';
 import { copyScreenshot } from './lib/screenshot.js';
 
 function App() {
@@ -38,14 +39,17 @@ function App() {
   const canUndo = state.historyIndex >= 0;
   const canRedo = state.historyIndex < state.history.length - 1;
 
+  const usesTeams = getRule(state.rule.id).usesTeams ?? false;
+  const pool = state[poolKey(state.rule)];
+
   const handleResetScores = () => {
-    if (window.confirm('全プレイヤーの点数をルールの最初の値に戻しますか？（操作履歴も消えます）')) {
+    if (window.confirm(`${usesTeams ? '全チーム' : '全プレイヤー'}の点数をルールの最初の値に戻しますか？（操作履歴も消えます）`)) {
       dispatch({ type: 'scores/reset' });
     }
   };
 
   const handleAllClear = () => {
-    if (window.confirm('すべてのデータ（プレイヤー・問題・履歴）を削除しますか？')) {
+    if (window.confirm('すべてのデータ（プレイヤー・チーム・問題・履歴）を削除しますか？')) {
       dispatch({ type: 'app/clear' });
     }
   };
@@ -96,7 +100,7 @@ function App() {
           <p
             data-share-only
             hidden
-            className="ml-auto px-3 py-2 rounded-xl text-sm font-semibold bg-panel text-ink border border-panel-edge"
+            className="ml-auto whitespace-nowrap px-3 py-2 rounded-xl text-sm font-semibold bg-panel text-ink border border-panel-edge"
           >
             ルール: {getRule(state.rule.id).name}
           </p>
@@ -149,7 +153,7 @@ function App() {
             <Tooltip label="スコアリセット">
               <button
                 onClick={handleResetScores}
-                disabled={state.players.length === 0}
+                disabled={pool.length === 0}
                 className="flex items-center gap-1 px-3 py-2 rounded-xl text-sm font-semibold bg-panel text-lamp/80 hover:bg-panel-edge disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                 aria-label="スコアリセット"
               >
@@ -194,14 +198,24 @@ function App() {
           <Toolbar state={state} dispatch={dispatch} />
         </div>
 
-        <QuestionBar rule={state.rule} questionNo={state.questionNo} dispatch={dispatch} />
+        <QuestionBar rule={state.rule} players={pool} questionNo={state.questionNo} dispatch={dispatch} />
 
-        <ScoreBoard players={state.players} rule={state.rule} questionNo={state.questionNo} dispatch={dispatch} onWinner={setWinner} />
+        {usesTeams ? (
+          <TeamBoard teams={state.teams} slots={state.slots} rule={state.rule} questionNo={state.questionNo} editable={canEditTeams(state)} dispatch={dispatch} onWinner={setWinner} />
+        ) : (
+          <ScoreBoard
+            players={state.players}
+            rule={state.rule}
+            questionNo={state.questionNo}
+            dispatch={dispatch}
+            onWinner={(p) => setWinner({ name: p.name, summary: playerView(state.rule, p, state.players).summary })}
+          />
+        )}
       </div>
     </div>
 
     {showHelp && <HelpModal onClose={() => setShowHelp(false)} />}
-    {winner && <WinnerOverlay winner={winner} players={state.players} rule={state.rule} onClose={() => setWinner(null)} />}
+    {winner && <WinnerOverlay winner={winner} onClose={() => setWinner(null)} />}
     <Toast toast={toast} onClose={closeToast} />
     </>
   );

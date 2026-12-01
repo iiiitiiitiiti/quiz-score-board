@@ -13,6 +13,7 @@ import mnRest from './mnRest.js';
 import aotenjo from './aotenjo.js';
 import tenHits from './tenHits.js';
 import pointConvert from './pointConvert.js';
+import aql from './aql.js';
 import {
   PLAY_FIELDS,
   BASE_PLAY_VALUES,
@@ -28,7 +29,7 @@ export { PLAY_FIELDS, BASE_PLAY_VALUES, FINISH_NONE, FINISH_WON, FINISH_OUT, FIN
 
 export const RULES = [
   freeScore, freeCircle, plusMinus, updown, mnCross, tenByTen, pass, survival, zaa,
-  mnRest, aotenjo, tenHits, pointConvert,
+  mnRest, aotenjo, tenHits, pointConvert, aql,
 ];
 
 // 押したボタンの種類。through（スルー）と convert（換算）は問題の数を使うルールだけ
@@ -82,6 +83,21 @@ export function questionLimit(rule) {
   return getRule(rule.id).params.some((d) => d.key === 'limit') ? rule.params.limit : 0;
 }
 
+// ○✕の対象を持つ state の欄。チーム戦のルールは枠（slots）、ほかはプレイヤー（players）
+export function poolKey(rule) {
+  return getRule(rule.id).usesTeams ? 'slots' : 'players';
+}
+
+// チーム戦で枠が1つも無いか。この間はスルーも受け付けない（試合が始まった扱いになり、枠を足せなくなるため）
+export function hasNoSlots(rule, players) {
+  return Boolean(getRule(rule.id).usesTeams) && players.length === 0;
+}
+
+// 試合そのものの勝敗が決まったか（チーム戦だけ）。決まったら○✕もスルーも受け付けない
+export function isDecided(rule, players) {
+  return getRule(rule.id).isDecided?.(players) ?? false;
+}
+
 // 上限まで問題が終わったか。終わったら○✕・スルー・換算をすべて受け付けない
 export function isOver(rule, questionNo) {
   const limit = questionLimit(rule);
@@ -94,7 +110,7 @@ export function isOver(rule, questionNo) {
 export function applyAnswer(rule, players, questionNo, playerId, result) {
   if (!ANSWER_RESULTS.includes(result)) return null;
   const def = getRule(rule.id);
-  if (isOver(rule, questionNo)) return null;
+  if (isOver(rule, questionNo) || isDecided(rule, players) || hasNoSlots(rule, players)) return null;
   if (result === 'through') {
     return def.usesQuestions ? { players, questionNo: questionNo + 1 } : null;
   }

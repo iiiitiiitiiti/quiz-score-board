@@ -34,6 +34,29 @@ function sanitizePlayer(p, rule) {
   };
 }
 
+function sanitizeTeams(teams) {
+  if (!Array.isArray(teams)) return [];
+  return teams
+    .filter((t) => t && typeof t === 'object' && t.id)
+    .map((t) => ({ id: String(t.id), name: String(t.name ?? '') }));
+}
+
+// チームの無い枠と、人のいない枠は捨てる。上限を超えた枠数・人数は捨てずに残す
+function sanitizeSlots(slots, teams, rule) {
+  if (!Array.isArray(slots)) return [];
+  const teamIds = new Set(teams.map((t) => t.id));
+  return slots
+    .filter((s) => s && typeof s === 'object' && s.id && teamIds.has(String(s.teamId)) && Array.isArray(s.members))
+    .map((s) => ({
+      id: String(s.id),
+      teamId: String(s.teamId),
+      members: s.members.filter((m) => typeof m === 'string' && m.trim()),
+      ...initialPlayFields(rule),
+      ...sanitizePlayFields(s),
+    }))
+    .filter((s) => s.members.length > 0);
+}
+
 function sanitizeQuestion(q) {
   return {
     no: String(q.no ?? ''),
@@ -126,11 +149,14 @@ function sanitizeHistory(history, historyIndex) {
 
 function sanitizeStateForStorage(state) {
   const rule = sanitizeRule(state);
+  const teams = sanitizeTeams(state.teams);
   return {
     title: typeof state.title === 'string' ? state.title : initialState.title,
     rule,
     questionNo: isCount(state.questionNo) ? state.questionNo : 0,
     players: Array.isArray(state.players) ? state.players.map((p) => sanitizePlayer(p, rule)) : [],
+    teams,
+    slots: sanitizeSlots(state.slots, teams, rule),
     questions: Array.isArray(state.questions) ? state.questions.map(sanitizeQuestion) : [],
     currentIndex: Number.isInteger(state.currentIndex) ? state.currentIndex : 0,
     ...sanitizeHistory(state.history, state.historyIndex),

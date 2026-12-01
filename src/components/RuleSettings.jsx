@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { teamLimitError } from '../store/reducer.js';
 import { RULES, getRule, normalizeRule } from '../rules/index.js';
 
 // ルール設定パネル: ルールの選択・数字や選択肢の入力・通過クイズのひな形
@@ -20,8 +21,9 @@ function fromDraft(draft) {
 
 const sameRule = (a, b) => a.id === b.id && JSON.stringify(a.params) === JSON.stringify(b.params);
 
-export default function RuleSettings({ rule, canSwitchFreely, dispatch, onClose }) {
+export default function RuleSettings({ rule, teams, slots, canSwitchFreely, dispatch, onClose }) {
   const [draft, setDraft] = useState(() => toDraft(rule));
+  const [error, setError] = useState('');
   const def = getRule(draft.id);
 
   const handleRuleChange = (id) => {
@@ -43,7 +45,10 @@ export default function RuleSettings({ rule, canSwitchFreely, dispatch, onClose 
       onClose();
       return;
     }
-    if (!canSwitchFreely && !window.confirm('ルールを変えると、全員の点数と操作履歴が最初に戻ります（プレイヤーは残ります）。変えますか？')) {
+    const limitError = teamLimitError(next, teams, slots);
+    setError(limitError);
+    if (limitError) return;
+    if (!canSwitchFreely && !window.confirm('ルールを変えると、全員の点数と操作履歴が最初に戻ります（プレイヤーとチームは残ります）。変えますか？')) {
       return;
     }
     dispatch({ type: 'rule/set', payload: next });
@@ -117,6 +122,8 @@ export default function RuleSettings({ rule, canSwitchFreely, dispatch, onClose 
           ))}
         </div>
       )}
+
+      {error && <p role="alert" className="text-sm font-semibold text-ng">{error}</p>}
 
       <div className="flex justify-end gap-2">
         <button

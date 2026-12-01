@@ -1,7 +1,6 @@
 import { useEffect, useRef } from 'react';
 import confetti from 'canvas-confetti';
 import { X } from 'lucide-react';
-import { playerView } from '../rules/index.js';
 
 function fire(particleRatio, opts) {
   confetti({
@@ -19,7 +18,7 @@ function launchConfetti() {
   fire(0.1,  { spread: 120, startVelocity: 45, colors: ['#FFD700', '#ADFF2F'] });
 }
 
-export default function WinnerOverlay({ winner, players, rule, onClose }) {
+export default function WinnerOverlay({ winner, onClose }) {
   const hasLaunched = useRef(false);
 
   useEffect(() => {
@@ -30,8 +29,6 @@ export default function WinnerOverlay({ winner, players, rule, onClose }) {
     const t = setTimeout(launchConfetti, 800);
     return () => clearTimeout(t);
   }, []);
-
-  const scoreDisplay = playerView(rule, winner, players).summary;
 
   return (
     <div
@@ -92,7 +89,7 @@ export default function WinnerOverlay({ winner, players, rule, onClose }) {
             color: '#FFE55C',
           }}
         >
-          {scoreDisplay}
+          {winner.summary}
         </div>
 
         {/* 閉じるボタン（カード内） */}

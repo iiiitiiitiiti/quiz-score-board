@@ -1,7 +1,9 @@
 import { useRef, useState } from 'react';
-import { Upload, SlidersHorizontal } from 'lucide-react';
+import { Upload, SlidersHorizontal, Users } from 'lucide-react';
 import { parseQuestionsCsv } from '../lib/csv.js';
 import { getRule } from '../rules/index.js';
+import { canEditTeams } from '../store/reducer.js';
+import { AddName } from './NameField.jsx';
 import AddPlayerForm from './AddPlayerForm.jsx';
 import RuleSettings from './RuleSettings.jsx';
 
@@ -42,7 +44,20 @@ export default function Toolbar({ state, dispatch }) {
         onChange={handleFileChange}
       />
 
-      <AddPlayerForm dispatch={dispatch} />
+      {getRule(state.rule.id).usesTeams ? (
+        canEditTeams(state) && (
+          <AddName
+            label="チームを追加"
+            icon={<Users size={16} />}
+            placeholder="チーム名"
+            onAdd={(name) => dispatch({ type: 'team/add', payload: { name } })}
+            isDuplicate={(name) => state.teams.some((t) => t.name === name)}
+            buttonClassName="flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm font-semibold bg-lamp text-stage hover:bg-lamp/85 transition-colors"
+          />
+        )
+      ) : (
+        <AddPlayerForm dispatch={dispatch} />
+      )}
 
       <button
         onClick={handleImportClick}
@@ -67,6 +82,8 @@ export default function Toolbar({ state, dispatch }) {
       {showRules && (
         <RuleSettings
           rule={state.rule}
+          teams={state.teams}
+          slots={state.slots}
           canSwitchFreely={canSwitchFreely}
           dispatch={dispatch}
           onClose={() => setShowRules(false)}
