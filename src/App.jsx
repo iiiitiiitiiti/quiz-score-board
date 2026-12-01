@@ -1,5 +1,5 @@
-import { useReducer, useEffect, useState } from 'react';
-import { Undo2, Redo2, RotateCcw, Trash2 } from 'lucide-react';
+import { useCallback, useReducer, useEffect, useRef, useState } from 'react';
+import { Undo2, Redo2, Camera, RotateCcw, Trash2 } from 'lucide-react';
 import { appReducer } from './store/reducer.js';
 import { loadState, saveState, clearStorage } from './store/persistence.js';
 import ProblemArea from './components/ProblemArea.jsx';
@@ -9,12 +9,17 @@ import QuestionBar from './components/QuestionBar.jsx';
 import ErrorBanner from './components/ErrorBanner.jsx';
 import HelpModal from './components/HelpModal.jsx';
 import WinnerOverlay from './components/WinnerOverlay.jsx';
+import Toast from './components/Toast.jsx';
+import { copyScreenshot } from './lib/screenshot.js';
 
 function App() {
   const [state, rawDispatch] = useReducer(appReducer, undefined, loadState);
   const [editingTitle, setEditingTitle] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [winner, setWinner] = useState(null);
+  const [toast, setToast] = useState(null);
+  const boardRef = useRef(null);
+  const copyingRef = useRef(false);
 
   // app/clear 時は localStorage も削除する
   const dispatch = (action) => {
@@ -43,9 +48,24 @@ function App() {
     }
   };
 
+  const handleCopyScreenshot = async () => {
+    if (copyingRef.current) return;
+    copyingRef.current = true;
+    try {
+      await copyScreenshot(boardRef.current);
+      setToast({ id: Date.now(), message: '画面をコピーしました' });
+    } catch {
+      setToast({ id: Date.now(), message: '画面をコピーできませんでした', error: true });
+    } finally {
+      copyingRef.current = false;
+    }
+  };
+
+  const closeToast = useCallback(() => setToast(null), []);
+
   return (
     <>
-    <div className="min-h-screen bg-stage">
+    <div ref={boardRef} className="min-h-screen bg-stage">
       <div className="max-w-7xl mx-auto px-4 py-6">
         {/* ヘッダー: タイトル + 進行中に使う操作（undo/redo・ヘルプ）+ 破壊的操作（右端に隔離） */}
         <header className="mb-6 flex flex-wrap items-center gap-3">
@@ -88,6 +108,15 @@ function App() {
             >
               <Redo2 size={16} />
               <span className="hidden sm:inline">やり直し</span>
+            </button>
+            <button
+              onClick={handleCopyScreenshot}
+              className="flex items-center gap-1 px-3 py-2 rounded-xl text-sm font-semibold bg-panel text-ink hover:bg-panel-edge transition-colors"
+              title="画面を画像でコピー"
+              aria-label="画面を画像でコピー"
+            >
+              <Camera size={16} />
+              <span className="hidden sm:inline">画面をコピー</span>
             </button>
             <button
               onClick={() => setShowHelp(true)}
@@ -152,6 +181,7 @@ function App() {
 
     {showHelp && <HelpModal onClose={() => setShowHelp(false)} />}
     {winner && <WinnerOverlay winner={winner} players={state.players} rule={state.rule} onClose={() => setWinner(null)} />}
+    <Toast toast={toast} onClose={closeToast} />
     </>
   );
 }

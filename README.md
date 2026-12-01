@@ -11,6 +11,7 @@
 - **Undo / Redo** — ○✕の取り消し・やり直し（ほかの人の点が一緒に変わった操作もまとめて戻る）
 - **問題表示** — CSVファイルから問題・解答・備考を読み込んで表示
 - **優勝者発表** — 🏆ボタンで優勝者を選択し、紙吹雪エフェクト付きの全画面演出を表示
+- **画面のコピー** — 得点板全体を画像としてクリップボードにコピー
 - **ロック機能** — 特定プレイヤーのスコア変更を禁止
 - **スコアリセット** — 全プレイヤーの点数をルールの最初の値に一括リセット
 - **全クリア** — すべてのデータを削除
@@ -48,6 +49,7 @@ No,問題文,解答,英語など,別解,もう1回,誤答,補足
 - [Lucide React](https://lucide.dev/)
 - [PapaParse](https://www.papaparse.com/)
 - [canvas-confetti](https://github.com/catdad/canvas-confetti)
+- [modern-screenshot](https://github.com/qq15725/modern-screenshot)
 
 ## ローカルで起動する
 
