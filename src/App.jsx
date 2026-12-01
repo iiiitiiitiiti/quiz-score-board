@@ -11,6 +11,7 @@ import HelpModal from './components/HelpModal.jsx';
 import WinnerOverlay from './components/WinnerOverlay.jsx';
 import Tooltip from './components/Tooltip.jsx';
 import Toast from './components/Toast.jsx';
+import { getRule } from './rules/index.js';
 import { copyScreenshot } from './lib/screenshot.js';
 
 function App() {
@@ -90,6 +91,15 @@ function App() {
               {state.title || 'クイズ得点板'}
             </h1>
           )}
+
+          {/* 準備バーのルール名は画像に写らないので、画像にだけ出す */}
+          <p
+            data-share-only
+            hidden
+            className="ml-auto px-3 py-2 rounded-xl text-sm font-semibold bg-panel text-ink border border-panel-edge"
+          >
+            ルール: {getRule(state.rule.id).name}
+          </p>
 
           <div data-share-hide className="ml-auto flex items-center gap-1">
             <Tooltip label="元に戻す">

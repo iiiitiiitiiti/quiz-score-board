@@ -27,7 +27,7 @@
 - history は保存時に直近500件へ切り詰め（`slice(-500)`）
 - `state.rule = { id, params }`。プレイヤーはどのルールでも `PLAY_FIELDS`（score / correct / wrong / finish / finishOrder など）を全部持つ。ルール切り替え（`rule/set`）とスコアリセットは `PLAY_FIELDS`・`questionNo`・履歴をルールの最初の値に戻す
 - **変更後は `npm test` も実行する**（`node --test`。tests/ は lint の対象外）
-- 「画面をコピー」の画像にはボタン類を写さない。**ボタンや入力欄を足したら、それ自体か外側の枠に `data-share-hide` を付ける**。アイコンだけのボタンは `Tooltip` で包み、`title` は付けない（二重に出る）
+- 「画面をコピー」の画像にはボタン類を写さない。**ボタンや入力欄を足したら、それ自体か外側の枠に `data-share-hide` を付ける**。アイコンだけのボタンは `Tooltip` で包み、`title` は付けない（二重に出る）。逆に画像にだけ出すものは `data-share-only` と `hidden` を付ける（ルール名の札）
 
 ## CSV インポート
 
