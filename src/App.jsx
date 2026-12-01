@@ -9,6 +9,7 @@ import QuestionBar from './components/QuestionBar.jsx';
 import ErrorBanner from './components/ErrorBanner.jsx';
 import HelpModal from './components/HelpModal.jsx';
 import WinnerOverlay from './components/WinnerOverlay.jsx';
+import Tooltip from './components/Tooltip.jsx';
 import Toast from './components/Toast.jsx';
 import { copyScreenshot } from './lib/screenshot.js';
 
@@ -90,67 +91,77 @@ function App() {
             </h1>
           )}
 
-          <div className="ml-auto flex items-center gap-1">
-            <button
-              onClick={() => dispatch({ type: 'history/undo' })}
-              disabled={!canUndo}
-              className="flex items-center gap-1 px-3 py-2 rounded-xl text-sm font-semibold bg-panel text-ink hover:bg-panel-edge disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-              title="元に戻す"
-            >
-              <Undo2 size={16} />
-              <span className="hidden sm:inline">元に戻す</span>
-            </button>
-            <button
-              onClick={() => dispatch({ type: 'history/redo' })}
-              disabled={!canRedo}
-              className="flex items-center gap-1 px-3 py-2 rounded-xl text-sm font-semibold bg-panel text-ink hover:bg-panel-edge disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-              title="やり直し"
-            >
-              <Redo2 size={16} />
-              <span className="hidden sm:inline">やり直し</span>
-            </button>
-            <button
-              onClick={handleCopyScreenshot}
-              className="flex items-center gap-1 px-3 py-2 rounded-xl text-sm font-semibold bg-panel text-ink hover:bg-panel-edge transition-colors"
-              title="画面を画像でコピー"
-              aria-label="画面を画像でコピー"
-            >
-              <Camera size={16} />
-              <span className="hidden sm:inline">画面をコピー</span>
-            </button>
-            <button
-              onClick={() => setShowHelp(true)}
-              className="ml-1 flex items-center justify-center w-9 h-9 rounded-full text-sm font-bold text-ink-dim bg-panel hover:bg-panel-edge hover:text-ink transition-colors shrink-0"
-              title="使い方を見る"
-              aria-label="使い方"
-            >
-              ?
-            </button>
+          <div data-share-hide className="ml-auto flex items-center gap-1">
+            <Tooltip label="元に戻す">
+              <button
+                onClick={() => dispatch({ type: 'history/undo' })}
+                disabled={!canUndo}
+                className="flex items-center gap-1 px-3 py-2 rounded-xl text-sm font-semibold bg-panel text-ink hover:bg-panel-edge disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                aria-label="元に戻す"
+              >
+                <Undo2 size={16} />
+                <span className="hidden sm:inline">元に戻す</span>
+              </button>
+            </Tooltip>
+            <Tooltip label="やり直し">
+              <button
+                onClick={() => dispatch({ type: 'history/redo' })}
+                disabled={!canRedo}
+                className="flex items-center gap-1 px-3 py-2 rounded-xl text-sm font-semibold bg-panel text-ink hover:bg-panel-edge disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                aria-label="やり直し"
+              >
+                <Redo2 size={16} />
+                <span className="hidden sm:inline">やり直し</span>
+              </button>
+            </Tooltip>
+            <Tooltip label="スクリーンショット">
+              <button
+                onClick={handleCopyScreenshot}
+                className="flex items-center gap-1 px-3 py-2 rounded-xl text-sm font-semibold bg-panel text-ink hover:bg-panel-edge transition-colors"
+                aria-label="画面をコピー"
+              >
+                <Camera size={16} />
+                <span className="hidden sm:inline">画面をコピー</span>
+              </button>
+            </Tooltip>
+            <Tooltip label="使い方">
+              <button
+                onClick={() => setShowHelp(true)}
+                className="ml-1 flex items-center justify-center w-9 h-9 rounded-full text-sm font-bold text-ink-dim bg-panel hover:bg-panel-edge hover:text-ink transition-colors shrink-0"
+                aria-label="使い方"
+              >
+                ?
+              </button>
+            </Tooltip>
           </div>
 
-          <div className="flex items-center gap-1 pl-3 border-l border-panel-edge">
-            <button
-              onClick={handleResetScores}
-              disabled={state.players.length === 0}
-              className="flex items-center gap-1 px-3 py-2 rounded-xl text-sm font-semibold bg-panel text-lamp/80 hover:bg-panel-edge disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-              title="スコアをリセット"
-            >
-              <RotateCcw size={16} />
-              <span className="hidden md:inline">スコアリセット</span>
-            </button>
-            <button
-              onClick={handleAllClear}
-              className="flex items-center gap-1 px-3 py-2 rounded-xl text-sm font-semibold bg-panel text-ng hover:bg-ng/20 transition-colors"
-              title="全データ削除"
-            >
-              <Trash2 size={16} />
-              <span className="hidden md:inline">全クリア</span>
-            </button>
+          <div data-share-hide className="flex items-center gap-1 pl-3 border-l border-panel-edge">
+            <Tooltip label="スコアリセット">
+              <button
+                onClick={handleResetScores}
+                disabled={state.players.length === 0}
+                className="flex items-center gap-1 px-3 py-2 rounded-xl text-sm font-semibold bg-panel text-lamp/80 hover:bg-panel-edge disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                aria-label="スコアリセット"
+              >
+                <RotateCcw size={16} />
+                <span className="hidden md:inline">スコアリセット</span>
+              </button>
+            </Tooltip>
+            <Tooltip label="全クリア" align="end">
+              <button
+                onClick={handleAllClear}
+                className="flex items-center gap-1 px-3 py-2 rounded-xl text-sm font-semibold bg-panel text-ng hover:bg-ng/20 transition-colors"
+                aria-label="全クリア"
+              >
+                <Trash2 size={16} />
+                <span className="hidden md:inline">全クリア</span>
+              </button>
+            </Tooltip>
           </div>
         </header>
 
         {state.ui.importError && (
-          <div className="mb-4">
+          <div data-share-hide className="mb-4">
             <ErrorBanner
               message={state.ui.importError}
               onClose={() =>
@@ -169,7 +180,7 @@ function App() {
         )}
 
         {/* 準備バー: CSV・プレイヤー追加・ルール設定 */}
-        <div className="mb-4">
+        <div data-share-hide className="mb-4">
           <Toolbar state={state} dispatch={dispatch} />
         </div>
 

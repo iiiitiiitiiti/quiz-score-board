@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Coins, Lock, LockOpen, Trash2, Trophy } from 'lucide-react';
+import Tooltip from './Tooltip.jsx';
 import { getRule, playerView, isResting, isOver, FINISH_WON, FINISH_OUT } from '../rules/index.js';
 
 const BADGE_TONES = {
@@ -38,33 +39,36 @@ function PlayerCardShell({ player, locked, finish, badges, isSorting, onRemove, 
 
       {/* 管理アイコン列: ロック・優勝・削除 */}
       {!isSorting && (
-        <div className="w-full flex justify-end gap-0.5">
-          <button
-            onClick={onToggleLock}
-            className={`p-1.5 rounded-lg transition-colors ${
-              locked ? 'text-lamp hover:bg-lamp/15' : 'text-ink-dim hover:text-ink hover:bg-panel-edge'
-            }`}
-            aria-label={locked ? `${player.name} のロックを解除` : `${player.name} をロック`}
-            title={locked ? 'ロック解除' : 'ロック'}
-          >
-            {locked ? <LockOpen size={14} /> : <Lock size={14} />}
-          </button>
-          <button
-            onClick={onWinner}
-            className="p-1.5 rounded-lg text-ink-dim hover:text-lamp hover:bg-lamp/15 transition-colors"
-            aria-label={`${player.name} を優勝者に設定`}
-            title="優勝確定"
-          >
-            <Trophy size={14} />
-          </button>
-          <button
-            onClick={onRemove}
-            className="p-1.5 rounded-lg text-ink-dim hover:text-ng hover:bg-ng/15 transition-colors"
-            aria-label={`${player.name} を削除`}
-            title="削除"
-          >
-            <Trash2 size={14} />
-          </button>
+        <div data-share-hide className="w-full flex justify-end gap-0.5">
+          <Tooltip label={locked ? 'ロック解除' : 'ロック'} align="end">
+            <button
+              onClick={onToggleLock}
+              className={`p-1.5 rounded-lg transition-colors ${
+                locked ? 'text-lamp hover:bg-lamp/15' : 'text-ink-dim hover:text-ink hover:bg-panel-edge'
+              }`}
+              aria-label={locked ? `${player.name} のロックを解除` : `${player.name} をロック`}
+            >
+              {locked ? <LockOpen size={14} /> : <Lock size={14} />}
+            </button>
+          </Tooltip>
+          <Tooltip label="優勝確定" align="end">
+            <button
+              onClick={onWinner}
+              className="p-1.5 rounded-lg text-ink-dim hover:text-lamp hover:bg-lamp/15 transition-colors"
+              aria-label={`${player.name} を優勝者に設定`}
+            >
+              <Trophy size={14} />
+            </button>
+          </Tooltip>
+          <Tooltip label="削除" align="end">
+            <button
+              onClick={onRemove}
+              className="p-1.5 rounded-lg text-ink-dim hover:text-ng hover:bg-ng/15 transition-colors"
+              aria-label={`${player.name} を削除`}
+            >
+              <Trash2 size={14} />
+            </button>
+          </Tooltip>
         </div>
       )}
 
@@ -106,7 +110,7 @@ function PlayerCardShell({ player, locked, finish, badges, isSorting, onRemove, 
 
       {children}
 
-      {!isSorting && <div className="w-full mt-1">{actionButtons}</div>}
+      {!isSorting && <div data-share-hide className="w-full mt-1">{actionButtons}</div>}
     </div>
   );
 }

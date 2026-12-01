@@ -26,6 +26,7 @@ export default function QuestionBar({ rule, questionNo, dispatch }) {
         )}
       </p>
       <button
+        data-share-hide
         onClick={handleThrough}
         disabled={over}
         className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-panel-edge/60 hover:bg-panel-edge text-ink text-sm font-semibold transition-colors active:scale-95 disabled:cursor-not-allowed disabled:opacity-50"

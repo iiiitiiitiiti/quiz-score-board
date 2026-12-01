@@ -1,4 +1,5 @@
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
+import Tooltip from './Tooltip.jsx';
 import { isQuestionPlaceholder } from '../store/initialState.js';
 
 export default function ProblemArea({ questions, currentIndex, dispatch }) {
@@ -24,17 +25,19 @@ export default function ProblemArea({ questions, currentIndex, dispatch }) {
           <span className="text-xs text-ink-dim tabular-nums">
             {isPlaceholder ? `0 / ${questions.length}` : `${currentIndex + 1} / ${questions.length}`}
           </span>
-          <button
-            onClick={() => {
-              if (window.confirm('読み込んだ問題データを消去しますか？')) {
-                dispatch({ type: 'questions/clear' });
-              }
-            }}
-            className="p-0.5 rounded text-ink-dim hover:text-ink hover:bg-panel-edge transition-colors"
-            title="問題データを消去"
-          >
-            <X size={12} />
-          </button>
+          <Tooltip label="問題データを消去" align="end" data-share-hide>
+            <button
+              onClick={() => {
+                if (window.confirm('読み込んだ問題データを消去しますか？')) {
+                  dispatch({ type: 'questions/clear' });
+                }
+              }}
+              className="p-0.5 rounded text-ink-dim hover:text-ink hover:bg-panel-edge transition-colors"
+              aria-label="問題データを消去"
+            >
+              <X size={12} />
+            </button>
+          </Tooltip>
         </div>
       </div>
 
@@ -62,7 +65,7 @@ export default function ProblemArea({ questions, currentIndex, dispatch }) {
         </div>
       </div>
 
-      <div className="flex gap-3 mt-5 justify-end">
+      <div data-share-hide className="flex gap-3 mt-5 justify-end">
         <button
           onClick={() => dispatch({ type: 'question/prev' })}
           disabled={isFirst}

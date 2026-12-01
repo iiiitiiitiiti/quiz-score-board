@@ -77,7 +77,7 @@ export default function ScoreBoard({ players, rule, questionNo, dispatch, onWinn
     return (
       <div className="flex flex-col items-center justify-center py-20 text-ink-dim rounded-2xl border border-dashed border-panel-edge">
         <p className="text-lg font-medium">プレイヤーがいません</p>
-        <p className="text-sm mt-1">「プレイヤーを追加」ボタンから追加してください</p>
+        <p data-share-hide className="text-sm mt-1">「プレイヤーを追加」ボタンから追加してください</p>
       </div>
     );
   }
@@ -114,7 +114,7 @@ export default function ScoreBoard({ players, rule, questionNo, dispatch, onWinn
 
   return (
     <div>
-      <div className="flex justify-end mb-3">
+      <div data-share-hide className="flex justify-end mb-3">
         <button
           onClick={handleSortToggle}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-sm font-semibold transition-colors ${

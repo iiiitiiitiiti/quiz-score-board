@@ -53,14 +53,38 @@ async function buildFontCss(text) {
   }
 }
 
-async function renderPng(node) {
-  const values = [...node.querySelectorAll('input, textarea')].map((el) => el.value + el.placeholder).join('');
-  const cssText = await buildFontCss(node.innerText + values);
-  return domToBlob(node, {
-    type: 'image/png',
-    scale: Math.max(2, window.devicePixelRatio || 1),
-    font: cssText ? { cssText } : false,
+// 画面を変えずにボタン類を外すため、画面の外に複製を作って撮る。
+// 描画時に間引く方法（modern-screenshot の filter）は、高さが元のままで空きが残る
+function mountShareCopy(node) {
+  const copy = node.cloneNode(true);
+  copy.querySelectorAll('[data-share-hide]').forEach((el) => el.remove());
+  // 並び替えのアニメーション中でも、動き終わった位置で撮る
+  copy.querySelectorAll('[data-player-id]').forEach((el) => {
+    el.style.transform = '';
+    el.style.transition = '';
   });
+  copy.style.minHeight = '0';
+
+  const holder = document.createElement('div');
+  holder.inert = true;
+  holder.style.cssText = `position:fixed;top:0;left:-99999px;width:${node.offsetWidth}px`;
+  holder.append(copy);
+  document.body.append(holder);
+  return { copy, unmount: () => holder.remove() };
+}
+
+async function renderPng(node) {
+  const { copy, unmount } = mountShareCopy(node);
+  try {
+    const cssText = await buildFontCss(copy.innerText);
+    return await domToBlob(copy, {
+      type: 'image/png',
+      scale: Math.max(2, window.devicePixelRatio || 1),
+      font: cssText ? { cssText } : false,
+    });
+  } finally {
+    unmount();
+  }
 }
 
 // Safari はクリック直後でないとクリップボードへ書けないため、画像の完成を待たずに Promise のまま渡す
