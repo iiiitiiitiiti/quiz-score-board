@@ -2,7 +2,7 @@
 
 利用者向けの仕様は [spec-buzzer.md](spec-buzzer.md)。この文書はそれをどう作るかを決める。
 
-> 状態（2026-12-09）: 設計まで済み。実装は未着手で、Windows と Mac のどちらで作るかも未定。始めるときは「実装の順番と確かめ方」の手順0（実機の下見）から。
+> 状態（2026-12-10）: 手順1〜6を実装済み（Windows）。node の試験と、開発サーバーの2タブ（本物の PeerJS）で確かめた。手順0（実機の下見）と手順7（実機の確認表）はまだで、ユーザーの実機で行う。
 
 ## 結論
 
@@ -57,6 +57,8 @@ flowchart LR
 | `src/buzzer/transportPeer.js` | PeerJS だけを触る薄い層 |
 | `src/buzzer/storage.js` | 設定・部屋ID・子機の選択・早押し状態の保存 |
 | `src/buzzer/sound.js` | 1番が決まったときの音（Web Audio） |
+| `src/buzzer/boardRuntime.js` | ボードで session・二重起動の鍵・消灯防止・音をモジュールで1つだけ持つ |
+| `src/buzzer/actions.js` | 帯・キーボード・子機で共通の小さな道具（スルーの action・秒差の書式） |
 | `src/store/root.js` | `appReducer` を包む root reducer |
 | `src/store/store.js` | React の外の store（`getState`・`dispatch`・`subscribe`） |
 | `src/components/buzzer/*` | 帯・パネル（QR・一覧・設定・接続テスト）・切り替えの確認・キーボード |
@@ -210,13 +212,15 @@ function root(state, action) {
 | 子機→親機 | `press` | seq・boot・boardBoot・epoch |
 | 子機→親機 | `ping` | 子機の送った時刻・前回測った往復の遅さ |
 | 親機→子機 | `roster` | 選べる人（個人戦）かチームと名前（AQL） |
-| 親機→子機 | `view` | boardBoot・rev・epoch・自分の名前と点数・状態（押せる / 1番 / n番 +ms / 押せない理由 / テスト中） |
+| 親機→子機 | `view` | boardBoot・rev・epoch・自分の名前と点数と binding・状態（押せる / 1番 / n番 +ms / 押せない理由 / テスト中） |
 | 親機→子機 | `watch` | rev・全員の点数と順位・問題番号・押した順（見るだけの子機） |
 | 親機→子機 | `ack` | seq・boot |
 | 親機→子機 | `stale` | 捨てた press の seq（あとに最新の `view` が続く） |
 | 親機→子機 | `pong` | 受けた時刻をそのまま返す |
 | 親機→子機 | `replaced` / `kicked` / `error` | 理由（`full`・`version`・`unknownBinding`・`nameTaken`・`slotFull` など） |
+| 両向き | `part` | 15,000 バイトを超えたメッセージを分けたもの（id・i・n・chunk）。受け手が組み立てる |
 
+- `view` の binding は、子機が「一覧に無い」から加わったときに自分の binding を知るために使う（実装時に足した）。`select` の binding が null なら選び直し（未選択に戻す）
 - 親機は形の合わないメッセージを捨てる。名前は前後の空白を除いて30字まで。今の30字の制限は入力欄（`maxLength`）にしか無いので、親機で切る
 - `addName` の結果は reducer を通したあとの state で判定し、加わらなかったら理由を返す。今の reducer は重複や満員を黙って捨てる。AQL の `member/add` は同じ枠の同名を断らず、満員でも state の参照が変わる。なので成否は「対象の枠の members に目的の名前が1つ増えたか」で見る
 - 定員は押す人15台・見るだけ10台。超えたら `full`

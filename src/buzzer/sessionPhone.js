@@ -1,0 +1,286 @@
+// 子機（スマホ）の接続管理（docs/design-buzzer.md「session」）
+// つなぎ直しと、親機から届いた表示の受け取りを受け持つ。transport と時計は引数で受ける
+import { msg, createJoiner, PEER_PREFIX } from './protocol.js';
+import { randomId } from './logic.js';
+
+const PING_MS = 2000;
+const NO_REPLY_MS = 5000; // 返事が無いと知らせる
+const REBUILD_MS = 15000; // 返事が無いまま、またはつながらないままなら作り直す
+const ACK_WAIT_MS = 1500;
+const BACKOFF_MAX_MS = 10000;
+
+export function createPhoneSession({
+  createTransport, roomId, clientId, role = null, binding = null, clock, random = Math.random, onSave = () => {},
+}) {
+  const boardPeerId = PEER_PREFIX + roomId;
+  const boot = randomId(12); // 起動ごとの乱数。seq と組で押しの重複を見分ける
+  const listeners = new Set();
+  const join = createJoiner();
+  let transport = null;
+  let connId = null;
+  let attempt = 0;
+  let seq = 0;
+  let pending = null;
+  let lastPongAt = 0;
+  let pingTimer = null;
+  let rebuildTimer = null;
+  let watchdog = null;
+  let ackTimer = null;
+  let stopped = false;
+  // 新しい接続の最初の表示は rev に関係なく受け取る（ボードが同じページで作り直すと rev が0から戻るため）
+  let freshView = true;
+  let freshWatch = true;
+  let started = false;
+
+  let s = {
+    link: 'connecting', // connecting / open / waiting（つなぎ直しを待っている） / stopped
+    signaling: 'connecting', // connecting / open / disconnected
+    noReply: false,
+    retryAt: null,
+    role,
+    binding,
+    roster: null,
+    view: null,
+    watch: null,
+    rtt: null,
+    notice: null, // sent / stale / unconfirmed / replaced
+    pressedAt: 0,
+    stopReason: null, // full / byHost / version
+    error: null, // 名前を足せなかったなどの理由
+  };
+
+  function set(patch) {
+    s = { ...s, ...patch };
+    for (const fn of [...listeners]) fn();
+  }
+
+  function send(m) {
+    if (transport && connId != null) transport.send(connId, m);
+  }
+
+  function clearTimers() {
+    for (const id of [pingTimer, rebuildTimer, watchdog, ackTimer]) if (id != null) clock.clearTimeout(id);
+    pingTimer = rebuildTimer = watchdog = ackTimer = null;
+  }
+
+  function teardown() {
+    clearTimers();
+    const t = transport;
+    transport = null;
+    connId = null;
+    t?.destroy();
+  }
+
+  // Peer ごと作り直す。間隔は 1・2・4…最大10秒に、0〜1秒の揺らぎを足す
+  function rebuild({ now = false } = {}) {
+    if (stopped) return;
+    teardown();
+    attempt++;
+    const delay = now ? 0 : Math.min(BACKOFF_MAX_MS, 1000 * 2 ** (attempt - 1)) + Math.floor(random() * 1000);
+    set({ link: 'waiting', noReply: false, retryAt: clock.now() + delay });
+    rebuildTimer = clock.setTimeout(build, delay);
+  }
+
+  function sendHello() {
+    if (!s.role) return; // 押すか見るだけかを選ぶまでは名乗らない
+    send(msg('hello', { clientId, role: s.role, binding: s.role === 'player' ? s.binding : null }));
+  }
+
+  function ping() {
+    if (pingTimer != null) clock.clearTimeout(pingTimer);
+    pingTimer = null;
+    if (stopped || connId == null) return;
+    const since = clock.now() - lastPongAt;
+    if (since > REBUILD_MS) {
+      rebuild();
+      return;
+    }
+    if ((since > NO_REPLY_MS) !== s.noReply) set({ noReply: since > NO_REPLY_MS });
+    send(msg('ping', { sentAt: clock.now(), rtt: s.rtt }));
+    pingTimer = clock.setTimeout(ping, PING_MS);
+  }
+
+  function onData(t, from, raw) {
+    if (t !== transport || from !== connId) return;
+    const m = join(raw);
+    if (!m || typeof m !== 'object') return;
+    switch (m.t) {
+      case 'roster':
+        set({ roster: m });
+        break;
+      case 'view': {
+        const old = s.view;
+        if (!freshView && old && old.boardBoot === m.boardBoot && m.rev <= old.rev) return;
+        freshView = false;
+        const patch = { view: m };
+        // ボードで人が消えた・別の子機に取られたら、選び直してもらう
+        if ((m.status.kind === 'unbound' || m.status.kind === 'rebind') && s.binding) {
+          patch.binding = null;
+          onSave({ role: s.role, binding: null });
+        }
+        if (old && old.epoch !== m.epoch && s.notice === 'stale') patch.notice = null;
+        const bound = m.me?.binding;
+        if (bound && JSON.stringify(bound) !== JSON.stringify(s.binding)) {
+          patch.binding = bound;
+          onSave({ role: s.role, binding: bound });
+        }
+        set(patch);
+        break;
+      }
+      case 'watch': {
+        const old = s.watch;
+        if (!freshWatch && old && old.boardBoot === m.boardBoot && m.rev <= old.rev) return;
+        freshWatch = false;
+        set({ watch: m });
+        break;
+      }
+      case 'ack':
+        if (pending && pending.seq === m.seq && m.boot === boot) {
+          pending = null;
+          if (s.notice === 'unconfirmed' || s.notice === 'sent') set({ notice: null });
+        }
+        break;
+      case 'stale':
+        if (m.boot === boot && pending?.seq === m.seq) pending = null;
+        set({ notice: 'stale' });
+        break;
+      case 'pong':
+        lastPongAt = clock.now();
+        set({ rtt: Math.max(0, Math.round(clock.now() - m.sentAt)), noReply: false });
+        break;
+      case 'replaced':
+        onSave({ role: s.role, binding: null });
+        set({ binding: null, notice: 'replaced' });
+        break;
+      case 'kicked':
+        stop(m.code === 'full' ? 'full' : 'byHost');
+        break;
+      case 'error':
+        if (m.code === 'version') stop('version');
+        else set({ error: m.code });
+        break;
+      default:
+        break;
+    }
+  }
+
+  function build() {
+    rebuildTimer = null;
+    if (stopped) return;
+    set({ link: 'connecting', signaling: 'connecting', retryAt: null });
+    const t = createTransport({ id: null });
+    transport = t;
+    t.on('signaling', (st) => {
+      if (t === transport) set({ signaling: st === 'open' ? 'open' : st === 'disconnected' ? 'disconnected' : s.signaling });
+    });
+    t.on('open', () => {
+      if (t !== transport) return;
+      set({ signaling: 'open' });
+      // PeerJS はシグナリングのつなぎ直しでも open を出す。つながっている接続は捨てない
+      if (connId == null) connId = t.connect(boardPeerId);
+    });
+    t.on('connection', (id) => {
+      if (t !== transport || id !== connId) return;
+      attempt = 0;
+      freshView = true;
+      freshWatch = true;
+      lastPongAt = clock.now();
+      if (watchdog != null) clock.clearTimeout(watchdog);
+      watchdog = null;
+      set({ link: 'open', noReply: false });
+      sendHello();
+      // つなぎ直したあとも押しは送り直さない。最新の view を見て押し直してもらう
+      pending = null;
+      if (s.notice === 'sent' || s.notice === 'unconfirmed') set({ notice: null });
+      ping();
+    });
+    t.on('data', (id, m) => onData(t, id, m));
+    t.on('close', (id) => {
+      if (t === transport && id === connId) rebuild();
+    });
+    t.on('connectError', () => {
+      if (t === transport) rebuild();
+    });
+    // つながらないまま止まっていたら作り直す
+    watchdog = clock.setTimeout(() => {
+      watchdog = null;
+      if (t === transport && s.link !== 'open') rebuild();
+    }, REBUILD_MS);
+  }
+
+  function stop(reason) {
+    stopped = true;
+    teardown();
+    set({ link: 'stopped', stopReason: reason });
+  }
+
+  return {
+    getState: () => s,
+    subscribe(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    // 2回呼んでも1回しか始めない（StrictMode の effect の二重実行のため）
+    start() {
+      if (started) return;
+      started = true;
+      build();
+    },
+    // 押す。送れたら true
+    press() {
+      if (s.link !== 'open' || !s.view || s.role !== 'player') return false;
+      seq++;
+      pending = { seq };
+      send(msg('press', { seq, boot, boardBoot: s.view.boardBoot, epoch: s.view.epoch }));
+      set({ notice: 'sent', pressedAt: clock.now() });
+      const mine = seq;
+      if (ackTimer != null) clock.clearTimeout(ackTimer);
+      ackTimer = clock.setTimeout(() => {
+        ackTimer = null;
+        if (pending?.seq === mine) set({ notice: 'unconfirmed' });
+      }, ACK_WAIT_MS);
+      return true;
+    },
+    setRole(role) {
+      onSave({ role, binding: role === 'player' ? s.binding : null });
+      set({ role, error: null });
+      sendHello();
+    },
+    select(binding) {
+      onSave({ role: s.role, binding });
+      set({ binding, error: null, notice: null });
+      send(msg('select', { binding }));
+    },
+    unselect() {
+      onSave({ role: s.role, binding: null });
+      set({ binding: null, error: null, notice: null });
+      send(msg('select', { binding: null }));
+    },
+    addName(name, teamId = null) {
+      set({ error: null });
+      send(msg('addName', { name, teamId }));
+    },
+    // 画面が前に戻った。返事の時刻を今に置き直してすぐ確かめる。待っている最中なら今つなぎ直す
+    foreground() {
+      if (stopped) return;
+      if (s.link === 'open') {
+        lastPongAt = clock.now();
+        if (pingTimer != null) clock.clearTimeout(pingTimer);
+        ping();
+      } else if (s.link === 'waiting') {
+        rebuild({ now: true });
+      }
+    },
+    retry() {
+      stopped = false;
+      attempt = 0;
+      set({ stopReason: null });
+      rebuild({ now: true });
+    },
+    destroy() {
+      stopped = true;
+      teardown();
+      listeners.clear();
+    },
+  };
+}

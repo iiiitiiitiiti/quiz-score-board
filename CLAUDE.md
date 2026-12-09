@@ -8,10 +8,10 @@
 
 ## アーキテクチャ
 
-- 状態管理は `useReducer` 一本。`src/store/reducer.js` が全ロジックの中心。コンポーネントは `dispatch(action)` を投げるだけ
+- 状態は `src/store/store.js` の外の store（`getState`・`dispatch`・`subscribe`）に置き、App は `useSyncExternalStore` で読む。store は `main.jsx` で1回だけ作る。state は `{ app, buzz }`。`src/store/root.js` の root reducer が `appReducer` と早押しの `buzzReducer` を順に呼ぶ。アプリの全ロジックの中心は `src/store/reducer.js`。コンポーネントは `dispatch(action)` を投げるだけ
 - action type は `'領域/動詞'` 形式（例 `answer/record`, `history/undo`）。新機能もこの命名に従う
 - クイズのルールは `src/rules/` に1ルール1ファイルの純粋関数で置く（`answer`・`compare`・`view`）。reducer は `applyAnswer()` を呼び、`PLAY_FIELDS` の前後の差分を履歴に積むだけ。ルールを足すときは `src/rules/index.js` の `RULES` に並べ、`tests/rules.test.js` にテストを足す（`npm test`）。設計は `docs/plan-rules.md`
-- 状態は全変更ごとに `persistence.js` 経由で localStorage（key: `quiz-scoreboard:v1`）へ保存
+- アプリの状態は変わるたびに `persistence.js` 経由で localStorage（key: `quiz-scoreboard:v1`）へ保存する（store の subscribe）。早押しの状態は sessionStorage（`quiz-scoreboard:buzz-state:v1`）へ別に保存し、アプリの保存には混ぜない
 
 ## 落とし穴・暗黙ルール
 
@@ -23,12 +23,26 @@
 - 問題の数を使うルールは `usesQuestions: true` を持ち、画面に「第n問」とスルー（`QuestionBar`）が出る。`applyAnswer()` の result は `ANSWER_RESULTS`（correct / wrong / through / convert）。スルーは `playerId: null` で問題を1つ進め、換算（ルールの `convert()`）は問題を進めず休み中でもできる。休み中（`isResting`: `questionNo + 1 <= restUntil`）の○✕と、`params.limit`（問題数の上限）に達したあとの操作は全部受け付けない。ボタンの無効化も同じ条件にそろえる
 - チーム戦のルール（AQL）は `usesTeams: true` を持ち、○✕の対象が `state.players` ではなく `state.slots`（枠）になる。**○✕・undo・リセットを書くときは `poolKey(state.rule)` を通す**。チームと枠の増減は試合前だけ（`canEditTeams`）。設計は `docs/decisions/004_aql-team-slots.md`
 - `playerView()` に `questionNo` を渡すと「休み あと○問」の札が付く
-- `app/clear` は reducer の外（App.jsx の dispatch ラッパー）で `clearStorage()` を呼んでいる。reducer に副作用を書かない
+- `app/clear` は reducer の外（`createBoardStore()` の dispatch）で `clearStorage()` を呼んでいる。reducer に副作用を書かない
 - タイトル入力の Enter 確定は `e.nativeEvent.isComposing` チェック済み。**日本語 IME 変換確定の Enter を誤爆させない**ため、テキスト入力の keydown には必ずこのチェックを入れる
 - history は保存時に直近500件へ切り詰め（`slice(-500)`）
 - `state.rule = { id, params }`。プレイヤーはどのルールでも `PLAY_FIELDS`（score / correct / wrong / finish / finishOrder など）を全部持つ。ルール切り替え（`rule/set`）とスコアリセットは `PLAY_FIELDS`・`questionNo`・履歴をルールの最初の値に戻す
 - **変更後は `npm test` も実行する**（`node --test`。tests/ は lint の対象外）
 - 「画面をコピー」の画像にはボタン類を写さない。**ボタンや入力欄を足したら、それ自体か外側の枠に `data-share-hide` を付ける**。アイコンだけのボタンは `Tooltip` で包み、`title` は付けない（二重に出る）。逆に画像にだけ出すものは `data-share-only` と `hidden` を付ける（ルール名の札）
+
+## スマホ早押し
+
+- 仕様は `docs/spec-buzzer.md`、技術設計は `docs/design-buzzer.md`、方式の判断は `docs/decisions/005_phone-buzzer-peerjs-star.md`
+- 置き場所:
+  - 純関数と通信のコード: `src/buzzer/`（logic・eligibility・keys・protocol と sessionBoard・sessionPhone・transportPeer）
+  - ボードの部品: `src/components/buzzer/`
+  - スマホの画面: `src/phone/`
+- `?join=部屋ID` のときは `main.jsx` がスマホの画面だけを読み込む
+- **○✕を付けられるかは `canJudge()`、スマホで押せるかは `canPress()` にまとめてある（`src/buzzer/eligibility.js`）。** カード・帯・キーボードは `canJudge` を使う。押せる条件を変えるときはここを直す。直したら `tests/buzzer-logic.test.js` の性質テストを通す
+- 早押しの状態（押した順・答える番・その問題で誤答した人）は `buzzReducer` がアプリの action の前後を見て進める。アプリの state には入れない。新しい action を足したら、押した順を消すか・誤答済みをどうするかを `src/buzzer/logic.js` の遷移と合わせる
+- 通信は transport・session・logic の3層。session は偽の transport と時計（`tests/fakeNet.js`）で node から試せる（`tests/buzzer-session.test.js`）。PeerJS に触るのは `transportPeer.js` だけ
+- シグナリング（0.peerjs.com）が切れても Peer を destroy しない（データ接続まで閉じるため）。親機は同じ peer ID（`qsb-` + 部屋ID）を使い続ける
+- ボードは `.claude/launch.json` の開発サーバーで、ボードのタブと `?join=` のタブを開けば本物の PeerJS で試せる。同じブラウザの2つの子機タブは localStorage の clientId を共有するので、2台目を開く前に `quiz-scoreboard:phone:v1` を消す
 
 ## CSV インポート
 

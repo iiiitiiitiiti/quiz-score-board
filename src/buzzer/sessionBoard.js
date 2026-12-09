@@ -1,0 +1,532 @@
+// 親機（ボード）の接続管理（docs/design-buzzer.md「session」）
+// transport と時計は引数で受ける。node の試験では偽物を渡す
+import { getRule, poolKey, playerView, comparePlayers, questionLimit, isOver } from '../rules/index.js';
+import { teamResults } from '../rules/aql.js';
+import { canPress, reasonText, findTarget } from './eligibility.js';
+import { orderRows } from './logic.js';
+import {
+  msg, checkFromPhone, cleanName, splitMessage, PEER_PREFIX, MAX_PLAYERS, MAX_VIEWERS,
+} from './protocol.js';
+
+export const realClock = {
+  now: () => performance.timeOrigin + performance.now(),
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: (id) => clearTimeout(id),
+};
+
+const ALIVE_MS = 6000; // これだけ何も届かなければ「切れた」
+const TICK_MS = 1000;
+const ID_RETRY_MS = 3000; // 前の接続の ID がまだ使われているときの再試行の間隔
+const ID_RETRY_LIMIT_MS = 90000;
+const CLOSE_AFTER_MS = 400; // 断りの知らせが届くまで待ってから閉じる
+
+function bindingKey(b) {
+  if (!b) return null;
+  return b.kind === 'player' ? `p:${b.playerId}` : `m:${b.slotId}:${b.name}`;
+}
+
+export function scoreText(app, target) {
+  const pool = app[poolKey(app.rule)];
+  const v = playerView(app.rule, target, pool, app.questionNo);
+  return v.kind === 'circle' ? `○${v.correct} ✕${v.wrong}` : String(v.value);
+}
+
+export function createBoardSession({
+  store, createTransport, roomId, clock = realClock, maxPlayers = MAX_PLAYERS, maxViewers = MAX_VIEWERS,
+}) {
+  const peerId = PEER_PREFIX + roomId;
+  const conns = new Map(); // connId -> { clientId }
+  const clients = new Map(); // clientId -> 子機の記録
+  const listeners = new Set();
+  let transport = null;
+  let status = 'starting'; // starting / waitingId / idTaken / ready / signalingLost
+  let stopped = false;
+  let idRetryFrom = null;
+  let retryTimer = null;
+  let flushTimer = null;
+  let tickTimer = null;
+  let lastTick = clock.now();
+  let rev = 0;
+  let partId = 0;
+  let lastEpochKey = null;
+  let info = null;
+
+  const state = () => store.getState();
+
+  function emit() {
+    info = null;
+    for (const fn of [...listeners]) fn();
+  }
+
+  // ---- 送る ----
+  function send(connId, m) {
+    if (!transport || connId == null) return;
+    for (const part of splitMessage(m, partId++)) transport.send(connId, part);
+  }
+
+  function closeLater(connId) {
+    const t = transport;
+    clock.setTimeout(() => t?.close(connId), CLOSE_AFTER_MS);
+  }
+
+  // ---- 人との結びつけ ----
+  function resolveBinding(b) {
+    if (!b) return null;
+    const { app } = state();
+    const usesTeams = getRule(app.rule.id).usesTeams;
+    if (b.kind === 'player' && !usesTeams) return app.players.some((p) => p.id === b.playerId) ? b.playerId : null;
+    if (b.kind === 'member' && usesTeams) {
+      const slot = app.slots.find((s) => s.id === b.slotId);
+      return slot?.members.includes(b.name) ? slot.id : null;
+    }
+    return null;
+  }
+
+  function holder(b, exceptClientId) {
+    const key = bindingKey(b);
+    for (const c of clients.values()) {
+      if (c.clientId !== exceptClientId && bindingKey(c.binding) === key) return c;
+    }
+    return null;
+  }
+
+  function displayName(c) {
+    if (c.role === 'viewer') return '見るだけ';
+    const targetId = resolveBinding(c.binding);
+    if (!targetId) return '';
+    if (c.binding.kind === 'member') {
+      const { app } = state();
+      const slot = app.slots.find((s) => s.id === targetId);
+      const team = app.teams.find((t) => t.id === slot?.teamId);
+      return `${c.binding.name}${team ? `（${team.name}）` : ''}`;
+    }
+    return findTarget(state().app, targetId)?.name ?? '';
+  }
+
+  // ---- 子機へ送る表示 ----
+  function buildRoster() {
+    const { app } = state();
+    if (getRule(app.rule.id).usesTeams) {
+      return msg('roster', {
+        kind: 'teams',
+        teams: app.teams.map((t) => {
+          const slots = app.slots.filter((s) => s.teamId === t.id);
+          return {
+            id: t.id,
+            name: t.name,
+            members: slots.flatMap((s) => s.members.map((name) => ({ slotId: s.id, name }))),
+            canAdd: slots.some((s) => s.members.length < app.rule.params.members),
+          };
+        }),
+      });
+    }
+    return msg('roster', { kind: 'players', players: app.players.map((p) => ({ id: p.id, name: p.name })) });
+  }
+
+  function buildView(c) {
+    const { app, buzz } = state();
+    const base = { boardBoot: buzz.boardBoot, epoch: buzz.epoch, testing: buzz.testing };
+    const targetId = resolveBinding(c.binding);
+    if (!targetId) return msg('view', { ...base, me: null, status: { kind: c.binding ? 'rebind' : 'unbound' } });
+    const target = findTarget(app, targetId);
+    // binding も返す。「一覧に無い」から加わった子機は、ここで初めて自分の binding を知る
+    const me = { name: displayName(c), score: scoreText(app, target), binding: c.binding };
+    if (buzz.testing) return msg('view', { ...base, me, status: { kind: 'test' } });
+    const row = orderRows(buzz, app).find((r) => r.targetId === targetId);
+    if (row) return msg('view', { ...base, me, status: { kind: 'order', n: row.n, gapMs: row.gapMs, current: row.current } });
+    const reason = canPress(app, buzz, targetId);
+    if (reason) return msg('view', { ...base, me, status: { kind: 'blocked', reason: reasonText(reason, app, targetId) } });
+    return msg('view', { ...base, me, status: { kind: 'ready' } });
+  }
+
+  function buildWatch() {
+    const { app, buzz } = state();
+    const def = getRule(app.rule.id);
+    const pool = app[poolKey(app.rule)];
+    let rows;
+    if (def.usesTeams) {
+      const results = teamResults(app.teams, app.slots, isOver(app.rule, app.questionNo));
+      rows = app.teams.map((t) => ({
+        name: t.name,
+        score: String(results.get(t.id)?.score ?? '−'),
+        slots: app.slots.filter((s) => s.teamId === t.id).map((s) => ({ name: s.members.join('・'), score: String(s.score) })),
+      })).sort((a, b) => Number(b.score) - Number(a.score) || 0);
+    } else {
+      rows = [...pool].sort((a, b) => comparePlayers(app.rule, a, b)).map((p) => ({ name: p.name, score: scoreText(app, p) }));
+    }
+    const limit = questionLimit(app.rule);
+    return msg('watch', {
+      boardBoot: buzz.boardBoot,
+      title: app.title,
+      question: def.usesQuestions ? `第${app.questionNo + 1}問${limit > 0 ? ` / ${limit}問` : ''}` : '',
+      teams: Boolean(def.usesTeams),
+      rows,
+      order: orderRows(buzz, app).map(({ n, name, gapMs, current }) => ({ n, name, gapMs, current })),
+      testing: buzz.testing,
+    });
+  }
+
+  function flushClient(c) {
+    if (c.connId == null) return;
+    if (c.role === 'viewer') {
+      const w = buildWatch();
+      const text = JSON.stringify(w);
+      if (text !== c.lastView) {
+        c.lastView = text;
+        send(c.connId, { ...w, rev: ++rev });
+      }
+      return;
+    }
+    if (!resolveBinding(c.binding)) {
+      const r = buildRoster();
+      const text = JSON.stringify(r);
+      if (text !== c.lastRoster) {
+        c.lastRoster = text;
+        send(c.connId, r);
+      }
+    } else {
+      c.lastRoster = null;
+    }
+    const v = buildView(c);
+    const text = JSON.stringify(v);
+    if (text !== c.lastView) {
+      c.lastView = text;
+      send(c.connId, { ...v, rev: ++rev });
+    }
+  }
+
+  function flushAll() {
+    if (flushTimer != null) {
+      clock.clearTimeout(flushTimer);
+      flushTimer = null;
+    }
+    for (const c of clients.values()) flushClient(c);
+  }
+
+  // 問題が切り替わったら（epoch が変わったら）すぐ、それ以外はまとめて送る
+  function onStore() {
+    if (stopped) return;
+    const { buzz } = state();
+    const key = `${buzz.boardBoot}:${buzz.epoch}`;
+    if (key !== lastEpochKey) {
+      lastEpochKey = key;
+      flushAll();
+    } else if (flushTimer == null) {
+      flushTimer = clock.setTimeout(() => {
+        flushTimer = null;
+        flushAll();
+      }, 0);
+    }
+    emit();
+  }
+
+  // ---- 受け取る ----
+  function onHello(connId, conn, m) {
+    const now = clock.now();
+    let c = clients.get(m.clientId);
+    const limit = m.role === 'viewer' ? maxViewers : maxPlayers;
+    const others = [...clients.values()].filter((x) => x.clientId !== m.clientId && x.role === m.role && x.connId != null).length;
+    if ((!c || c.connId == null || c.role !== m.role) && others >= limit) {
+      send(connId, msg('kicked', { code: 'full' }));
+      closeLater(connId);
+      return;
+    }
+    if (!c) {
+      c = { clientId: m.clientId, role: m.role, connId: null, binding: null, lastSeen: now, alive: true, rtt: null, flashAt: 0, seen: new Map(), lastView: null, lastRoster: null };
+      clients.set(m.clientId, c);
+    }
+    // 先に有効な接続を新しい方へ替えてから古い方を閉じる。古い close が新しい登録を消さないため
+    const old = c.connId;
+    c.connId = connId;
+    c.role = m.role;
+    c.lastSeen = now;
+    c.alive = true;
+    c.lastView = null;
+    c.lastRoster = null;
+    conn.clientId = m.clientId;
+    if (old != null && old !== connId) {
+      conns.delete(old);
+      transport.close(old);
+    }
+    // つなぎ直しで前の人を出し直しても、もう別の子機が選んでいれば取り返さない
+    c.binding = m.role === 'player' && m.binding && resolveBinding(m.binding) && !holder(m.binding, c.clientId) ? m.binding : null;
+    flushClient(c);
+    emit();
+  }
+
+  function select(c, binding) {
+    if (binding == null) {
+      c.binding = null;
+      flushClient(c);
+      emit();
+      return;
+    }
+    if (!resolveBinding(binding)) {
+      send(c.connId, msg('error', { code: 'unknownBinding' }));
+      c.lastRoster = null;
+      flushClient(c);
+      return;
+    }
+    const prev = holder(binding, c.clientId);
+    if (prev) {
+      prev.binding = null;
+      send(prev.connId, msg('replaced'));
+      flushClient(prev);
+    }
+    c.binding = binding;
+    flushClient(c);
+    emit();
+  }
+
+  function addName(c, m) {
+    const name = cleanName(m.name);
+    if (!name) {
+      send(c.connId, msg('error', { code: 'emptyName' }));
+      return;
+    }
+    const { app } = state();
+    if (!getRule(app.rule.id).usesTeams) {
+      if (app.players.some((p) => p.name === name)) {
+        send(c.connId, msg('error', { code: 'nameTaken' }));
+        return;
+      }
+      store.dispatch({ type: 'player/add', payload: { name } });
+      const p = state().app.players.find((x) => x.name === name);
+      if (!p) {
+        send(c.connId, msg('error', { code: 'addFailed' }));
+        return;
+      }
+      select(c, { kind: 'player', playerId: p.id });
+      return;
+    }
+    const team = app.teams.find((t) => t.id === m.teamId);
+    if (!team) {
+      send(c.connId, msg('error', { code: 'unknownTeam' }));
+      return;
+    }
+    const own = app.slots.filter((s) => s.teamId === team.id);
+    if (own.some((s) => s.members.includes(name))) {
+      send(c.connId, msg('error', { code: 'nameTaken' }));
+      return;
+    }
+    const slot = own.find((s) => s.members.length < app.rule.params.members);
+    if (!slot) {
+      send(c.connId, msg('error', { code: 'slotFull' }));
+      return;
+    }
+    // member/add は満員でも state の参照が変わるので、名前が1つ増えたかで成否を見る
+    store.dispatch({ type: 'member/add', payload: { slotId: slot.id, name } });
+    const after = state().app.slots.find((s) => s.id === slot.id);
+    if (!after || after.members.filter((n) => n === name).length !== 1) {
+      send(c.connId, msg('error', { code: 'addFailed' }));
+      return;
+    }
+    select(c, { kind: 'member', slotId: slot.id, name });
+  }
+
+  function press(c, m, at) {
+    const seen = c.seen.get(m.boot) ?? -1;
+    if (m.seq <= seen) {
+      send(c.connId, msg('ack', { seq: m.seq, boot: m.boot }));
+      return;
+    }
+    c.seen.set(m.boot, m.seq);
+    if (c.seen.size > 8) c.seen.delete(c.seen.keys().next().value);
+
+    const { buzz } = state();
+    // 送信待ちに詰まって遅れて届いた押しが、次の問題の1番にならないように捨てる
+    if (m.boardBoot !== buzz.boardBoot || m.epoch !== buzz.epoch) {
+      send(c.connId, msg('stale', { seq: m.seq, boot: m.boot }));
+      c.lastView = null;
+      flushClient(c);
+      return;
+    }
+    send(c.connId, msg('ack', { seq: m.seq, boot: m.boot }));
+    if (buzz.testing) {
+      c.flashAt = at;
+      emit();
+      return;
+    }
+    const targetId = resolveBinding(c.binding);
+    if (!targetId) {
+      flushClient(c);
+      return;
+    }
+    store.dispatch({ type: 'buzz/press', payload: { targetId, at } });
+    // 押せなかったときも今の状態を返す
+    flushClient(c);
+  }
+
+  function onData(t, connId, raw) {
+    if (t !== transport || stopped) return;
+    const at = clock.now(); // 順番と秒差に使う時刻はハンドラーの入口で取る
+    const conn = conns.get(connId);
+    if (!conn) return;
+    const m = checkFromPhone(raw);
+    if (m === 'version') {
+      send(connId, msg('error', { code: 'version' }));
+      return;
+    }
+    if (!m) return;
+    if (m.t === 'hello') {
+      onHello(connId, conn, m);
+      return;
+    }
+    const c = conn.clientId ? clients.get(conn.clientId) : null;
+    // 今も有効な接続からのものだけを受ける
+    if (!c || c.connId !== connId) return;
+    c.lastSeen = at;
+    const wasAlive = c.alive;
+    c.alive = true;
+    switch (m.t) {
+      case 'select':
+        if (c.role === 'player') select(c, m.binding);
+        break;
+      case 'addName':
+        if (c.role === 'player') addName(c, m);
+        break;
+      case 'press':
+        if (c.role === 'player') press(c, m, at);
+        break;
+      case 'ping': {
+        send(connId, msg('pong', { sentAt: m.sentAt }));
+        const rtt = m.rtt == null ? c.rtt : Math.round(m.rtt);
+        if (rtt !== c.rtt || !wasAlive) {
+          c.rtt = rtt;
+          emit();
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  function onClose(t, connId) {
+    if (t !== transport) return;
+    const conn = conns.get(connId);
+    conns.delete(connId);
+    if (!conn?.clientId) return;
+    const c = clients.get(conn.clientId);
+    // 入れ替わったあとの古い接続の close では何もしない
+    if (c && c.connId === connId) {
+      c.connId = null;
+      c.alive = false;
+      emit();
+    }
+  }
+
+  // ---- 生存確認 ----
+  function tick() {
+    tickTimer = null;
+    if (stopped) return;
+    const now = clock.now();
+    // スリープや裏に回ってタイマーが大きく空いたら、全員を今届いたことにしてから判定する
+    if (now - lastTick > TICK_MS * 3) {
+      for (const c of clients.values()) c.lastSeen = now;
+    }
+    lastTick = now;
+    let changed = false;
+    for (const c of clients.values()) {
+      const alive = c.connId != null && now - c.lastSeen <= ALIVE_MS;
+      if (alive !== c.alive) {
+        c.alive = alive;
+        changed = true;
+      }
+    }
+    if (changed) emit();
+    tickTimer = clock.setTimeout(tick, TICK_MS);
+  }
+
+  // ---- transport ----
+  function openTransport() {
+    retryTimer = null;
+    if (stopped) return;
+    const t = createTransport({ id: peerId });
+    transport = t;
+    t.on('open', () => {
+      if (t !== transport) return;
+      status = 'ready';
+      idRetryFrom = null;
+      emit();
+    });
+    t.on('signaling', (s) => {
+      if (t !== transport || stopped) return;
+      if (s === 'open') {
+        status = 'ready';
+      } else if (s === 'unavailable-id') {
+        const now = clock.now();
+        idRetryFrom ??= now;
+        t.destroy();
+        if (now - idRetryFrom >= ID_RETRY_LIMIT_MS) {
+          status = 'idTaken';
+        } else {
+          status = 'waitingId';
+          retryTimer = clock.setTimeout(openTransport, ID_RETRY_MS);
+        }
+      } else if (s === 'disconnected') {
+        // データ接続は残る。transport が間隔を空けてつなぎ直す
+        status = 'signalingLost';
+      }
+      emit();
+    });
+    t.on('connection', (connId) => {
+      if (t !== transport) return;
+      conns.set(connId, { clientId: null });
+    });
+    t.on('data', (connId, m) => onData(t, connId, m));
+    t.on('close', (connId) => onClose(t, connId));
+  }
+
+  const unsubscribe = store.subscribe(onStore);
+  lastEpochKey = `${state().buzz.boardBoot}:${state().buzz.epoch}`;
+  openTransport();
+  tickTimer = clock.setTimeout(tick, TICK_MS);
+
+  return {
+    peerId,
+    subscribe(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    getInfo() {
+      if (info) return info;
+      const list = [...clients.values()].map((c) => ({
+        clientId: c.clientId,
+        role: c.role,
+        name: displayName(c),
+        connected: c.connId != null,
+        alive: c.connId != null && c.alive,
+        rtt: c.rtt,
+        flashAt: c.flashAt,
+      }));
+      list.sort((a, b) => (a.role === b.role ? 0 : a.role === 'player' ? -1 : 1));
+      info = { status, clients: list };
+      return info;
+    },
+    kick(clientId) {
+      const c = clients.get(clientId);
+      if (!c) return;
+      if (c.connId != null) {
+        send(c.connId, msg('kicked', { code: 'byHost' }));
+        conns.delete(c.connId);
+        closeLater(c.connId);
+      }
+      clients.delete(clientId);
+      emit();
+    },
+    getStats(clientId) {
+      const c = clients.get(clientId);
+      return c?.connId != null && transport?.getStats ? transport.getStats(c.connId) : Promise.resolve(null);
+    },
+    stop() {
+      if (stopped) return;
+      stopped = true;
+      unsubscribe();
+      for (const id of [retryTimer, flushTimer, tickTimer]) if (id != null) clock.clearTimeout(id);
+      transport?.destroy();
+      transport = null;
+      listeners.clear();
+    },
+  };
+}

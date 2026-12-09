@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Coins, Lock, LockOpen, Trash2, Trophy } from 'lucide-react';
 import Tooltip from './Tooltip.jsx';
-import { getRule, playerView, isResting, isOver, FINISH_WON, FINISH_OUT } from '../rules/index.js';
+import { getRule, playerView, isOver, FINISH_WON, FINISH_OUT } from '../rules/index.js';
+import { canJudge } from '../buzzer/eligibility.js';
 
 const BADGE_TONES = {
   lamp: 'bg-lamp/15 text-lamp border-lamp/40',
@@ -10,7 +11,7 @@ const BADGE_TONES = {
 };
 
 // 解答者席パネル: 名前 → 電光数字 → 常時表示の操作ボタン、の縦構成
-function PlayerCardShell({ player, locked, finish, badges, isSorting, onRemove, onToggleLock, onWinner, onRename, children, actionButtons }) {
+function PlayerCardShell({ player, locked, finish, answering, badges, isSorting, onRemove, onToggleLock, onWinner, onRename, children, actionButtons }) {
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState('');
 
@@ -26,7 +27,7 @@ function PlayerCardShell({ player, locked, finish, badges, isSorting, onRemove, 
 
   return (
     <div className={`relative bg-panel rounded-2xl border shadow-md p-4 pt-2 flex flex-col items-center gap-2 transition-colors ${
-      locked ? 'border-ink-dim/50 opacity-60 grayscale' : finish === FINISH_WON ? 'border-lamp ring-2 ring-lamp/30' : finish === FINISH_OUT ? 'border-panel-edge opacity-60' : 'border-panel-edge'
+      locked ? 'border-ink-dim/50 opacity-60 grayscale' : answering ? 'border-ok ring-4 ring-ok/40' : finish === FINISH_WON ? 'border-lamp ring-2 ring-lamp/30' : finish === FINISH_OUT ? 'border-panel-edge opacity-60' : 'border-panel-edge'
     }`}>
       {/* LOCKEDウォーターマーク */}
       {locked && (
@@ -147,7 +148,7 @@ function ScoreDisplay({ view }) {
   );
 }
 
-export default function PlayerCard({ player, players, rule, questionNo, dispatch, isSorting, onWinner }) {
+export default function PlayerCard({ player, players, rule, questionNo, answering = false, dispatch, isSorting, onWinner }) {
   const locked = player.locked ?? false;
   const def = getRule(rule.id);
   const view = playerView(rule, player, players, questionNo);
@@ -156,7 +157,7 @@ export default function PlayerCard({ player, players, rule, questionNo, dispatch
   // 問題数の上限に達したら全員止める。休み中は○✕だけ止め、換算はできる
   const over = isOver(rule, questionNo);
   const convertDisabled = locked || finished || over || player.stock <= 0;
-  const disabled = locked || finished || over || isResting(player, questionNo);
+  const disabled = canJudge({ rule, players, questionNo }, player.id) != null;
 
   const finishBadge =
     player.finish === FINISH_WON
@@ -251,6 +252,7 @@ export default function PlayerCard({ player, players, rule, questionNo, dispatch
       player={player}
       locked={locked}
       finish={player.finish}
+      answering={answering}
       badges={[...finishBadge, ...view.badges]}
       isSorting={isSorting}
       onRemove={handleRemove}

@@ -1,0 +1,88 @@
+// 親機と子機のあいだのメッセージ（docs/design-buzzer.md「通信の約束」）
+// すべてに v（プロトコル版）と t（種類）を付ける
+export const PROTOCOL_VERSION = 1;
+export const NAME_MAX = 30;
+export const MAX_PLAYERS = 15;
+export const MAX_VIEWERS = 10;
+// PeerJS 1.5.5 の JSON は 16,300 バイト以上を送れない。余裕を見てこれを超えたら分ける
+export const PART_BYTES = 15000;
+
+export const PEER_PREFIX = 'qsb-';
+export const ICE_SERVERS = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun.cloudflare.com:3478' },
+];
+
+export function msg(t, body = {}) {
+  return { v: PROTOCOL_VERSION, t, ...body };
+}
+
+const isStr = (v, max = 200) => typeof v === 'string' && v.length > 0 && v.length <= max;
+const isInt = (v) => Number.isInteger(v) && v >= 0;
+const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
+
+export function cleanName(v) {
+  return typeof v === 'string' ? v.trim().slice(0, NAME_MAX) : '';
+}
+
+export function isValidBinding(b) {
+  if (b == null) return true;
+  if (typeof b !== 'object') return false;
+  if (b.kind === 'player') return isStr(b.playerId);
+  if (b.kind === 'member') return isStr(b.slotId) && isStr(b.name, 100);
+  return false;
+}
+
+// 子機から親機へのメッセージの形を確かめる。版違いは 'version'、形違いは null、正しければ msg
+export function checkFromPhone(m) {
+  if (!m || typeof m !== 'object') return null;
+  if (m.v !== PROTOCOL_VERSION) return 'version';
+  switch (m.t) {
+    case 'hello':
+      return isStr(m.clientId, 64) && (m.role === 'player' || m.role === 'viewer') && isValidBinding(m.binding) ? m : null;
+    case 'select':
+      // binding が null なら選び直し（未選択に戻す）
+      return 'binding' in m && isValidBinding(m.binding) ? m : null;
+    case 'addName':
+      return typeof m.name === 'string' && (m.teamId == null || isStr(m.teamId)) ? m : null;
+    case 'press':
+      return isInt(m.seq) && isStr(m.boot, 64) && typeof m.boardBoot === 'string' && isInt(m.epoch) ? m : null;
+    case 'ping':
+      return isNum(m.sentAt) && (m.rtt == null || isNum(m.rtt)) ? m : null;
+    default:
+      return null;
+  }
+}
+
+function byteLength(text) {
+  return new TextEncoder().encode(text).length;
+}
+
+// 大きいメッセージを part に分ける。小さければそのまま1件
+export function splitMessage(m, id, limit = PART_BYTES) {
+  const text = JSON.stringify(m);
+  if (byteLength(text) <= limit) return [m];
+  // 文字数で切る。日本語は1文字3バイトなので limit / 3 文字ずつにすれば必ず収まる
+  const size = Math.floor(limit / 3);
+  const chunks = [];
+  for (let i = 0; i < text.length; i += size) chunks.push(text.slice(i, i + size));
+  return chunks.map((chunk, i) => msg('part', { id, i, n: chunks.length, chunk }));
+}
+
+// 分けて届いた part を組み立てる。そろったら元のメッセージ、まだなら null
+export function createJoiner() {
+  let current = null;
+  return (m) => {
+    if (m.t !== 'part') return m;
+    if (!current || current.id !== m.id) current = { id: m.id, parts: new Array(m.n).fill(null) };
+    current.parts[m.i] = m.chunk;
+    if (current.parts.some((p) => p == null)) return null;
+    const text = current.parts.join('');
+    current = null;
+    try {
+      return JSON.parse(text);
+    } catch {
+      return null;
+    }
+  };
+}

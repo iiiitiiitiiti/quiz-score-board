@@ -1,0 +1,412 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createClock, createNet } from './fakeNet.js';
+import { createStore } from '../src/store/store.js';
+import { rootReducer } from '../src/store/root.js';
+import { appReducer } from '../src/store/reducer.js';
+import { initialState } from '../src/store/initialState.js';
+import { initialBuzz } from '../src/buzzer/logic.js';
+import { createBoardSession } from '../src/buzzer/sessionBoard.js';
+import { createPhoneSession } from '../src/buzzer/sessionPhone.js';
+import { splitMessage, createJoiner, msg } from '../src/buzzer/protocol.js';
+
+const ROOM = 'room1';
+
+function setup({ ruleId = 'free-circle', names = ['A', 'B', 'C'], maxPlayers, maxViewers, buzz } = {}) {
+  const clock = createClock();
+  const net = createNet(clock);
+  let app = appReducer(initialState, { type: 'rule/set', payload: { id: ruleId, params: {} } });
+  for (const n of names) app = appReducer(app, { type: 'player/add', payload: { name: n } });
+  const store = createStore(rootReducer, { app, buzz: buzz ?? initialBuzz({ boardBoot: 'boot1' }) });
+  const board = createBoardSession({ store, createTransport: net.createTransport, roomId: ROOM, clock, maxPlayers, maxViewers });
+  const phones = [];
+  function phone({ clientId = `client${phones.length + 1}`, role = 'player', binding = null } = {}) {
+    const conns = [];
+    const createTransport = (opts) => {
+      const t = net.createTransport(opts);
+      const connect = t.connect;
+      t.connect = (peerId) => {
+        const id = connect(peerId);
+        conns.push(id);
+        return id;
+      };
+      return t;
+    };
+    const saved = [];
+    const p = createPhoneSession({ createTransport, roomId: ROOM, clientId, role, binding, clock, random: () => 0, onSave: (v) => saved.push(v) });
+    p.conns = conns;
+    p.saved = saved;
+    p.start();
+    phones.push(p);
+    return p;
+  }
+  const pid = (name) => store.getState().app.players.find((p) => p.name === name).id;
+  const bind = (p, name) => p.select({ kind: 'player', playerId: pid(name) });
+  const order = () => store.getState().buzz.order.map((o) => store.getState().app.players.find((p) => p.id === o.targetId).name);
+  return { clock, net, store, board, phone, pid, bind, order, settle: (ms = 50) => clock.advance(ms) };
+}
+
+const lastConn = (p) => p.conns.at(-1);
+
+test('press → 順番 → ○ → view が子機へ届く', () => {
+  const t = setup();
+  const a = t.phone();
+  const b = t.phone();
+  t.settle();
+  assert.equal(a.getState().link, 'open');
+  assert.equal(a.getState().roster.players.length, 3);
+  t.bind(a, 'A');
+  t.bind(b, 'B');
+  t.settle();
+  assert.equal(a.getState().view.status.kind, 'ready');
+  assert.equal(a.getState().view.me.name, 'A');
+
+  b.press();
+  t.clock.advance(1);
+  a.press();
+  t.settle();
+  assert.deepEqual(t.order(), ['B', 'A']);
+  assert.equal(b.getState().view.status.n, 1);
+  assert.equal(a.getState().view.status.n, 2);
+  assert.ok(a.getState().view.status.gapMs >= 1);
+  assert.equal(a.getState().notice, null);
+
+  t.store.dispatch({ type: 'answer/record', payload: { playerId: t.pid('B'), result: 'correct' } });
+  t.settle();
+  assert.deepEqual(t.order(), []);
+  assert.equal(b.getState().view.status.kind, 'ready');
+  assert.equal(b.getState().view.me.score, '○1 ✕0');
+});
+
+test('送信待ちに詰まって問題が変わったあとに届いた押しは捨て、子機に押し直しを促す', () => {
+  const t = setup();
+  const a = t.phone();
+  t.settle();
+  t.bind(a, 'A');
+  t.settle();
+  t.net.hold(lastConn(a), 'ab');
+  a.press();
+  t.store.dispatch({ type: 'answer/record', payload: { playerId: t.pid('B'), result: 'correct' } });
+  t.settle();
+  t.net.release(lastConn(a), 'ab');
+  t.settle();
+  assert.deepEqual(t.order(), []);
+  assert.equal(a.getState().notice, 'stale');
+  assert.equal(a.getState().view.status.kind, 'ready');
+});
+
+test('同じ押しが2回届いても1件。ack が来なければ「確かめられません」', () => {
+  const t = setup();
+  const a = t.phone();
+  const b = t.phone();
+  t.settle();
+  t.bind(a, 'A');
+  t.bind(b, 'B');
+  t.settle();
+  a.press();
+  t.settle();
+  t.net.duplicateLast(lastConn(a), 'ab');
+  t.settle();
+  assert.deepEqual(t.order(), ['A']);
+
+  t.net.hold(lastConn(b), 'ab');
+  b.press();
+  t.clock.advance(1600);
+  assert.equal(b.getState().notice, 'unconfirmed');
+});
+
+test('つなぎ直しの新旧が交差しても、古い close と古い押しは新しい接続を壊さない', () => {
+  const t = setup();
+  const a = t.phone({ clientId: 'same' });
+  t.settle();
+  t.bind(a, 'A');
+  t.settle();
+  const oldConn = lastConn(a);
+  // 古い接続からの押しを止めておき、同じ clientId の別の子機（作り直した Peer）が入る
+  t.net.hold(oldConn, 'ab');
+  a.press();
+  const a2 = t.phone({ clientId: 'same', binding: { kind: 'player', playerId: t.pid('A') } });
+  t.settle();
+  assert.equal(a2.getState().view.me.name, 'A');
+  // 入れ替えで古い接続は閉じられ、遅れていた押しは届かない
+  t.net.release(oldConn, 'ab');
+  t.settle();
+  assert.deepEqual(t.order(), []);
+  const info = t.board.getInfo().clients;
+  assert.equal(info.length, 1);
+  assert.equal(info[0].connected, true);
+  a.destroy();
+  t.settle(100);
+  assert.equal(t.board.getInfo().clients[0].connected, true);
+  a2.press();
+  t.settle();
+  assert.deepEqual(t.order(), ['A']);
+});
+
+test('同じ人を2台目が選んだら、前の子機は未選択に戻る', () => {
+  const t = setup();
+  const a = t.phone();
+  const b = t.phone();
+  t.settle();
+  t.bind(a, 'A');
+  t.settle();
+  t.bind(b, 'A');
+  t.settle();
+  assert.equal(a.getState().binding, null);
+  assert.equal(a.getState().notice, 'replaced');
+  assert.equal(a.getState().view.status.kind, 'unbound');
+  assert.equal(b.getState().view.me.name, 'A');
+});
+
+test('つなぎ直しで出した前の人が別の子機のものなら取り返さない', () => {
+  const t = setup();
+  const b = t.phone();
+  t.settle();
+  t.bind(b, 'A');
+  t.settle();
+  const a = t.phone({ binding: { kind: 'player', playerId: t.pid('A') } });
+  t.settle();
+  assert.equal(a.getState().binding, null);
+  assert.equal(b.getState().view.me.name, 'A');
+});
+
+test('定員を超えた子機は断る。満員でも同じ子機の入り直しは通す', () => {
+  const t = setup({ maxPlayers: 2 });
+  const a = t.phone({ clientId: 'a' });
+  t.phone({ clientId: 'b' });
+  t.settle();
+  const c = t.phone({ clientId: 'c' });
+  t.settle(1000);
+  assert.equal(c.getState().link, 'stopped');
+  assert.equal(c.getState().stopReason, 'full');
+  const a2 = t.phone({ clientId: 'a' });
+  t.settle();
+  assert.equal(a2.getState().link, 'open');
+  assert.equal(a2.getState().roster.players.length, 3);
+  a.destroy();
+});
+
+test('一覧に無い名前を足す（個人戦）。同じ名前は断る', () => {
+  const t = setup();
+  const a = t.phone();
+  t.settle();
+  a.addName('  新人  ');
+  t.settle();
+  assert.equal(a.getState().view.me.name, '新人');
+  assert.deepEqual(a.getState().binding, { kind: 'player', playerId: t.pid('新人') });
+  assert.deepEqual(a.saved.at(-1).binding, { kind: 'player', playerId: t.pid('新人') });
+  const b = t.phone();
+  t.settle();
+  b.addName('新人');
+  t.settle();
+  assert.equal(b.getState().error, 'nameTaken');
+});
+
+test('AQL: 空きのある枠に入る。空きが無ければ slotFull', () => {
+  const t = setup({ ruleId: 'aql', names: [] });
+  t.store.dispatch({ type: 'rule/set', payload: { id: 'aql', params: { members: 2 } } });
+  t.store.dispatch({ type: 'team/add', payload: { name: 'T' } });
+  const teamId = t.store.getState().app.teams[0].id;
+  t.store.dispatch({ type: 'slot/add', payload: { teamId, name: 'x' } });
+  const a = t.phone();
+  const b = t.phone();
+  t.settle();
+  assert.equal(a.getState().roster.kind, 'teams');
+  a.addName('y', teamId);
+  t.settle();
+  assert.equal(a.getState().view.me.name, 'y（T）');
+  assert.equal(a.getState().binding.name, 'y');
+  assert.deepEqual(t.store.getState().app.slots[0].members, ['x', 'y']);
+  b.addName('z', teamId);
+  t.settle();
+  assert.equal(b.getState().error, 'slotFull');
+  a.press();
+  t.settle();
+  assert.equal(t.store.getState().buzz.order[0].targetId, t.store.getState().app.slots[0].id);
+});
+
+test('ボードで人を消したら、その子機は選び直し', () => {
+  const t = setup();
+  const a = t.phone();
+  t.settle();
+  t.bind(a, 'A');
+  t.settle();
+  t.store.dispatch({ type: 'player/remove', payload: { id: t.pid('A') } });
+  t.settle();
+  assert.equal(a.getState().binding, null);
+  assert.equal(a.getState().roster.players.length, 2);
+});
+
+test('テスト中の押しは順番に入らず、一覧のその子機が光る', () => {
+  const t = setup();
+  const a = t.phone();
+  t.settle();
+  t.bind(a, 'A');
+  t.store.dispatch({ type: 'buzz/setTesting', payload: { testing: true } });
+  t.settle();
+  assert.equal(a.getState().view.status.kind, 'test');
+  a.press();
+  t.settle();
+  assert.deepEqual(t.order(), []);
+  assert.ok(t.board.getInfo().clients[0].flashAt > 0);
+});
+
+test('生存確認: 返事が無いと5秒で知らせ、15秒で作り直してつなぎ直す。ボードは6秒で切れた扱い', () => {
+  const t = setup();
+  const a = t.phone();
+  t.settle();
+  t.bind(a, 'A');
+  t.settle();
+  const first = lastConn(a);
+  t.net.blackhole(first);
+  t.clock.advance(6000);
+  assert.equal(a.getState().noReply, true);
+  t.clock.advance(1500);
+  assert.equal(t.board.getInfo().clients[0].alive, false);
+  t.clock.advance(9000);
+  t.settle(3000);
+  assert.equal(a.getState().link, 'open');
+  assert.notEqual(lastConn(a), first);
+  assert.equal(a.getState().view.me.name, 'A');
+  assert.equal(t.board.getInfo().clients[0].alive, true);
+});
+
+test('ボードのスリープ復帰ではタイマーの空きを見て、一斉に切れた扱いにしない', () => {
+  const t = setup();
+  const a = t.phone();
+  t.settle();
+  t.clock.jump(30000);
+  t.clock.advance(1000);
+  assert.equal(t.board.getInfo().clients[0].alive, true);
+  a.destroy();
+});
+
+test('つなぐ手続きのサービスが止まっても、つながっている子機は押し続けられる', () => {
+  const t = setup();
+  const a = t.phone();
+  const b = t.phone();
+  t.settle();
+  t.bind(a, 'A');
+  t.bind(b, 'B');
+  t.settle();
+  t.net.setSignaling(false);
+  a.press();
+  b.press();
+  t.settle();
+  assert.deepEqual(t.order(), ['A', 'B']);
+  const c = t.phone();
+  t.settle(200);
+  assert.notEqual(c.getState().link, 'open');
+});
+
+test('ボードを再読み込み: 子機は自動で戻り、前の起動の押しは捨てる', () => {
+  const t = setup();
+  const a = t.phone();
+  t.settle();
+  t.bind(a, 'A');
+  t.settle();
+  t.net.hold(lastConn(a), 'ab');
+  a.press();
+  // ボードを閉じて同じ部屋で開き直す（新しい boardBoot）
+  t.board.stop();
+  t.store.dispatch({ type: 'buzz/disable' });
+  const store2 = createStore(rootReducer, { app: t.store.getState().app, buzz: initialBuzz({ boardBoot: 'boot2' }) });
+  const board2 = createBoardSession({ store: store2, createTransport: t.net.createTransport, roomId: ROOM, clock: t.clock });
+  t.clock.advance(5000);
+  assert.equal(a.getState().link, 'open');
+  assert.equal(a.getState().view.boardBoot, 'boot2');
+  assert.equal(a.getState().view.me.name, 'A');
+  assert.deepEqual(store2.getState().buzz.order, []);
+  a.press();
+  t.settle();
+  assert.equal(store2.getState().buzz.order.length, 1);
+  board2.stop();
+});
+
+test('前の起動の ID が残っていたら3秒おきに再試行する', () => {
+  const t = setup();
+  t.settle();
+  const store2 = createStore(rootReducer, { app: t.store.getState().app, buzz: initialBuzz() });
+  const board2 = createBoardSession({ store: store2, createTransport: t.net.createTransport, roomId: ROOM, clock: t.clock });
+  t.settle();
+  assert.equal(board2.getInfo().status, 'waitingId');
+  t.board.stop();
+  t.clock.advance(3100);
+  assert.equal(board2.getInfo().status, 'ready');
+  board2.stop();
+});
+
+test('見るだけの子機には点数と押した順が届く。名簿が大きくても分けて届く', () => {
+  const many = Array.from({ length: 400 }, (_, i) => `参加者${'あ'.repeat(20)}${i}`);
+  const t = setup({ names: many });
+  const v = t.phone({ role: 'viewer' });
+  const a = t.phone();
+  t.settle();
+  assert.equal(a.getState().roster.players.length, 400);
+  assert.equal(v.getState().watch.rows.length, 400);
+  a.select({ kind: 'player', playerId: t.pid(many[0]) });
+  t.settle();
+  a.press();
+  t.settle();
+  assert.equal(v.getState().watch.order[0].name, many[0]);
+});
+
+test('分割と組み立て', () => {
+  const big = msg('roster', { kind: 'players', players: Array.from({ length: 1000 }, (_, i) => ({ id: `id${i}`, name: `なまえ😀${i}` })) });
+  const parts = splitMessage(big, 7);
+  assert.ok(parts.length > 1);
+  for (const p of parts) assert.ok(new TextEncoder().encode(JSON.stringify(p)).length < 16300);
+  const join = createJoiner();
+  let out = null;
+  for (const p of parts) out = join(JSON.parse(JSON.stringify(p))) ?? out;
+  assert.deepEqual(out, big);
+});
+
+test('同じページで止めて入れ直しても、子機は新しい表示を受け取って押せる', () => {
+  const t = setup();
+  const a = t.phone();
+  t.settle();
+  t.bind(a, 'A');
+  t.settle();
+  // 何度か押して rev を進める
+  for (let i = 0; i < 5; i++) {
+    a.press();
+    t.settle();
+    t.store.dispatch({ type: 'answer/record', payload: { playerId: t.pid('A'), result: 'correct' } });
+    t.settle();
+  }
+  t.board.stop();
+  t.store.dispatch({ type: 'buzz/disable' });
+  t.store.dispatch({ type: 'answer/record', payload: { playerId: t.pid('B'), result: 'correct' } });
+  const board2 = createBoardSession({ store: t.store, createTransport: t.net.createTransport, roomId: ROOM, clock: t.clock });
+  t.clock.advance(8000);
+  assert.equal(a.getState().link, 'open');
+  assert.equal(a.getState().view.epoch, t.store.getState().buzz.epoch);
+  a.press();
+  t.settle();
+  assert.deepEqual(t.order(), ['A']);
+  assert.notEqual(a.getState().notice, 'stale');
+  board2.stop();
+});
+
+test('シグナリングがつなぎ直っても、子機はつながっている接続を捨てない', () => {
+  const t = setup();
+  const a = t.phone();
+  t.settle();
+  t.bind(a, 'A');
+  t.settle();
+  const before = a.conns.length;
+  t.net.resignal();
+  t.net.resignal();
+  t.settle();
+  assert.equal(a.conns.length, before);
+  a.press();
+  t.settle();
+  assert.deepEqual(t.order(), ['A']);
+  // ping が増えていない: 2秒で1回だけ届く
+  const link = t.net.links.get(lastConn(a));
+  const pings = () => link.sent.ab.filter((m) => m.t === 'ping').length;
+  const n0 = pings();
+  t.clock.advance(2000);
+  assert.equal(pings() - n0, 1);
+});

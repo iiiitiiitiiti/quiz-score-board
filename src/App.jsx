@@ -1,7 +1,7 @@
-import { useCallback, useReducer, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Undo2, Redo2, Camera, RotateCcw, Trash2 } from 'lucide-react';
-import { appReducer, canEditTeams } from './store/reducer.js';
-import { loadState, saveState, clearStorage } from './store/persistence.js';
+import { canEditTeams } from './store/reducer.js';
+import { clearBuzzState } from './store/store.js';
 import ProblemArea from './components/ProblemArea.jsx';
 import ScoreBoard from './components/ScoreBoard.jsx';
 import TeamBoard from './components/TeamBoard.jsx';
@@ -14,9 +14,24 @@ import Tooltip from './components/Tooltip.jsx';
 import Toast from './components/Toast.jsx';
 import { getRule, playerView, poolKey } from './rules/index.js';
 import { copyScreenshot } from './lib/screenshot.js';
+import BuzzerBar from './components/buzzer/BuzzerBar.jsx';
+import BuzzerPanel from './components/buzzer/BuzzerPanel.jsx';
+import BuzzerSwitchDialog from './components/buzzer/BuzzerSwitchDialog.jsx';
+import { startBuzzer, stopBuzzer, subscribeRuntime, getRuntime } from './buzzer/boardRuntime.js';
+import { loadBuzzerSettings, saveBuzzerSettings } from './buzzer/storage.js';
+import { randomId } from './buzzer/logic.js';
+import { keyToBuzzAction } from './buzzer/keys.js';
+import { canJudge } from './buzzer/eligibility.js';
+import { throughAction, canThrough } from './buzzer/actions.js';
+import { unlockAudio } from './buzzer/sound.js';
 
-function App() {
-  const [state, rawDispatch] = useReducer(appReducer, undefined, loadState);
+// store は main.jsx で1回だけ作る（src/store/store.js）。state はアプリ、buzz は早押しの状態
+function App({ store }) {
+  const { app: state, buzz } = useSyncExternalStore(store.subscribe, store.getState);
+  const dispatch = store.dispatch;
+  const runtime = useSyncExternalStore(subscribeRuntime, getRuntime);
+  const [buzzer, setBuzzer] = useState(loadBuzzerSettings);
+  const [switching, setSwitching] = useState(false);
   const [editingTitle, setEditingTitle] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [winner, setWinner] = useState(null);
@@ -24,17 +39,82 @@ function App() {
   const boardRef = useRef(null);
   const copyingRef = useRef(false);
 
-  // app/clear 時は localStorage も削除する
-  const dispatch = (action) => {
-    if (action.type === 'app/clear') {
-      clearStorage();
+  const updateBuzzer = useCallback((patch) => {
+    setBuzzer((prev) => {
+      const next = { ...prev, ...patch };
+      saveBuzzerSettings(next);
+      return next;
+    });
+  }, []);
+
+  // 入れている間だけ通信を動かす。部品はモジュールで1つなので、effect が2回走っても増えない
+  useEffect(() => {
+    if (buzzer.enabled) startBuzzer(store, buzzer.roomId);
+    else stopBuzzer();
+  }, [buzzer.enabled, buzzer.roomId, store]);
+
+  // ページを閉じるときは ID を早く放す。戻る・進むで戻ってきたら入れ直す
+  useEffect(() => {
+    const onHide = () => stopBuzzer();
+    const onShow = (e) => { if (e.persisted && buzzer.enabled) startBuzzer(store, buzzer.roomId); };
+    window.addEventListener('pagehide', onHide);
+    window.addEventListener('pageshow', onShow);
+    return () => {
+      window.removeEventListener('pagehide', onHide);
+      window.removeEventListener('pageshow', onShow);
+    };
+  }, [buzzer.enabled, buzzer.roomId, store]);
+
+  // 誤答のあとの設定は次に開いたときも同じにする
+  useEffect(() => {
+    if (buzz.mode !== buzzer.mode) updateBuzzer({ mode: buzz.mode });
+  }, [buzz.mode, buzzer.mode, updateBuzzer]);
+
+  // キーボード: O ○・X ✕（答える番の人）・S スルー・R リセット
+  const modalOpen = showHelp || winner != null || switching;
+  useEffect(() => {
+    if (!buzzer.enabled) return undefined;
+    const onKey = (e) => {
+      const kind = keyToBuzzAction(e, { modalOpen });
+      if (!kind) return;
+      const { app, buzz: b } = store.getState();
+      if (kind === 'reset') store.dispatch({ type: 'buzz/reset' });
+      else if (kind === 'through') {
+        if (!canThrough(app)) return;
+        store.dispatch(throughAction(app));
+      } else {
+        if (b.current == null || canJudge(app, b.current) != null) return;
+        store.dispatch({ type: 'answer/record', payload: { playerId: b.current, result: kind } });
+      }
+      e.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [buzzer.enabled, modalOpen, store]);
+
+  const confirmSwitch = (resetScores) => {
+    const enabling = !buzzer.enabled;
+    if (resetScores) dispatch({ type: 'scores/reset' });
+    if (enabling) {
+      // このクリックで音を鳴らせるようにしておく
+      unlockAudio();
+      dispatch({ type: 'buzz/enable' });
+    } else {
+      dispatch({ type: 'buzz/disable' });
+      clearBuzzState();
     }
-    rawDispatch(action);
+    updateBuzzer({ enabled: enabling });
+    setSwitching(false);
   };
 
-  useEffect(() => {
-    saveState(state);
-  }, [state]);
+  const handleRegenerate = () => {
+    if (!window.confirm('部屋を作り直しますか？ QR コードが変わり、今つながっているスマホは全部外れます。')) return;
+    stopBuzzer();
+    dispatch({ type: 'buzz/reset' });
+    updateBuzzer({ roomId: randomId(22) });
+  };
+
+  const closeSwitch = useCallback(() => setSwitching(false), []);
 
   const canUndo = state.historyIndex >= 0;
   const canRedo = state.historyIndex < state.history.length - 1;
@@ -195,18 +275,25 @@ function App() {
 
         {/* 準備バー: CSV・プレイヤー追加・ルール設定 */}
         <div data-share-hide className="mb-4">
-          <Toolbar state={state} dispatch={dispatch} />
+          <Toolbar state={state} dispatch={dispatch} buzzerOn={buzzer.enabled} onBuzzer={() => setSwitching(true)} />
         </div>
+
+        {buzzer.enabled && (
+          <BuzzerPanel runtime={runtime} roomId={buzzer.roomId} buzz={buzz} dispatch={dispatch} onRegenerate={handleRegenerate} />
+        )}
 
         <QuestionBar rule={state.rule} players={pool} questionNo={state.questionNo} dispatch={dispatch} />
 
+        {buzzer.enabled && <BuzzerBar app={state} buzz={buzz} dispatch={dispatch} />}
+
         {usesTeams ? (
-          <TeamBoard teams={state.teams} slots={state.slots} rule={state.rule} questionNo={state.questionNo} editable={canEditTeams(state)} dispatch={dispatch} onWinner={setWinner} />
+          <TeamBoard teams={state.teams} slots={state.slots} rule={state.rule} questionNo={state.questionNo} answeringId={buzzer.enabled ? buzz.current : null} editable={canEditTeams(state)} dispatch={dispatch} onWinner={setWinner} />
         ) : (
           <ScoreBoard
             players={state.players}
             rule={state.rule}
             questionNo={state.questionNo}
+            answeringId={buzzer.enabled ? buzz.current : null}
             dispatch={dispatch}
             onWinner={(p) => setWinner({ name: p.name, summary: playerView(state.rule, p, state.players).summary })}
           />
@@ -214,6 +301,7 @@ function App() {
       </div>
     </div>
 
+    {switching && <BuzzerSwitchDialog enabling={!buzzer.enabled} onConfirm={confirmSwitch} onCancel={closeSwitch} />}
     {showHelp && <HelpModal onClose={() => setShowHelp(false)} />}
     {winner && <WinnerOverlay winner={winner} onClose={() => setWinner(null)} />}
     <Toast toast={toast} onClose={closeToast} />

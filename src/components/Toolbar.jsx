@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Upload, SlidersHorizontal, Users } from 'lucide-react';
+import { Upload, SlidersHorizontal, Users, Smartphone } from 'lucide-react';
 import { parseQuestionsCsv } from '../lib/csv.js';
 import { getRule } from '../rules/index.js';
 import { canEditTeams } from '../store/reducer.js';
@@ -8,7 +8,7 @@ import AddPlayerForm from './AddPlayerForm.jsx';
 import RuleSettings from './RuleSettings.jsx';
 
 // 準備バー: 進行前のセットアップ操作（CSV・プレイヤー追加・ルール設定）をまとめる
-export default function Toolbar({ state, dispatch }) {
+export default function Toolbar({ state, dispatch, buzzerOn = false, onBuzzer }) {
   const fileInputRef = useRef(null);
   const [showRules, setShowRules] = useState(false);
 
@@ -68,9 +68,21 @@ export default function Toolbar({ state, dispatch }) {
       </button>
 
       <button
+        onClick={onBuzzer}
+        aria-pressed={buzzerOn}
+        className={`ml-auto flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm font-semibold border transition-colors ${
+          buzzerOn ? 'bg-lamp/15 text-lamp border-lamp/40 hover:bg-lamp/25' : 'bg-panel text-ink border-panel-edge hover:bg-panel-edge'
+        }`}
+        title={buzzerOn ? 'スマホ早押しを止める' : '参加者のスマホを早押しボタンにする'}
+      >
+        <Smartphone size={16} />
+        {buzzerOn ? 'スマホ早押し: 入' : 'スマホ早押し'}
+      </button>
+
+      <button
         onClick={() => setShowRules((v) => !v)}
         aria-expanded={showRules}
-        className={`ml-auto flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm font-semibold border transition-colors ${
+        className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm font-semibold border transition-colors ${
           showRules ? 'bg-lamp text-stage border-lamp hover:bg-lamp/85' : 'bg-panel text-ink border-panel-edge hover:bg-panel-edge'
         }`}
         title="ルールを選ぶ"
