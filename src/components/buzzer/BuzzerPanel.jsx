@@ -9,9 +9,10 @@ const STATUS_TEXT = {
   signalingLost: 'つなぐ手続きのサービスに届いていません。つながっているスマホはそのまま使えますが、新しいスマホは入れません。インターネットを確かめてください',
   otherTab: '別のタブでスマホ早押しが動いています。そちらを閉じてから入れ直してください',
   loadFailed: 'ページを再読み込みしてください',
+  noRelay: '中継につながっていません。直接つなぐ方式で動いているため、会場の Wi-Fi によってはスマホがつながりません。インターネットを確かめてから入れ直してください',
 };
 
-const STAT_TEXT = { host: '同じ回線で直結', srflx: '回線をまたいで直結', relay: '中継', prflx: '直結' };
+const STAT_TEXT = { host: '中継なし（同じ回線で直結）', srflx: '中継なし（回線をまたいで直結）', relay: '中継', prflx: '中継なし（直結）' };
 
 function QrCode({ url }) {
   const [src, setSrc] = useState(null);
@@ -43,10 +44,10 @@ function ClientRow({ client, testing, session, onKick }) {
     setDetail('確かめています…');
     try {
       const s = await session.getStats(client.clientId);
-      if (!s?.local) setDetail('直結を確認できません');
+      if (!s?.local) setDetail('つながり方を確認できません');
       else setDetail(`${STAT_TEXT[s.local] ?? s.local}${s.rtt != null ? `・往復 ${s.rtt}ms` : ''}`);
     } catch {
-      setDetail('直結を確認できません');
+      setDetail('つながり方を確認できません');
     }
   };
 
@@ -82,7 +83,10 @@ export default function BuzzerPanel({ runtime, roomId, buzz, dispatch, onRegener
   const clients = info?.clients ?? [];
   const players = clients.filter((c) => c.role === 'player');
   const viewers = clients.filter((c) => c.role === 'viewer');
-  const statusKey = runtime.error ?? (runtime.status === 'starting' ? 'starting' : info?.status);
+  const sessionKey = info?.status && info.status !== 'ready' ? info.status : null;
+  const statusKey = runtime.error
+    ?? (runtime.status === 'starting' ? 'starting' : sessionKey)
+    ?? (runtime.status === 'running' && !runtime.relay ? 'noRelay' : null);
   const statusText = STATUS_TEXT[statusKey];
 
   const copy = async () => {

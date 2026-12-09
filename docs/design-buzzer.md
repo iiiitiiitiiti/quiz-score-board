@@ -74,7 +74,7 @@ flowchart LR
 - 親機の peer ID は `qsb-` + 部屋ID。部屋ID はランダム22文字で、`localStorage` の `quiz-scoreboard:buzzer:v1` に保存する。子機の peer ID は毎回サーバー任せにする
 - データチャネルは `reliable: true`・`serialization: 'json'` を明示する（既定は順序保証なし）
 - JSON の直列化は 16,300 バイト以上のメッセージを送らない（PeerJS 1.5.5 の `chunkedMTU`。`MessageToBig` エラーになる）。名簿と観戦の表示は送る前に大きさを測り、15,000 バイトを超えたら `part`・`parts` を付けて分けて送る
-- ICE は明示する: `stun:stun.l.google.com:19302` と `stun:stun.cloudflare.com:3478`。TURN は v1 では入れない（下の「要確認」）
+- ICE: 中継の入場券（Cloudflare Realtime TURN の短命な資格情報）を `https://qsb-turn.pages.dev/ice` から受け取れたら、それを `iceServers` にして `iceTransportPolicy: 'relay'` で全員を中継経由にする（`src/buzzer/ice.js`・`transportPeer.js`）。受け取れなければ `stun:stun.l.google.com:19302` と `stun:stun.cloudflare.com:3478` で直接つなぐ。判断は `docs/decisions/006_buzzer-relay-for-everyone.md`
 - Peer は React の effect の外に置く（モジュールで1つ）。StrictMode の二重実行で同じ ID を作り直さないため
 - peerjs と qrcode は動的 import にする。スマホ早押しを入れていないボードでは読み込まない。import が失敗したら「ページを再読み込みしてください」を出す（デプロイでチャンク名が変わった場合）
 
@@ -295,7 +295,6 @@ function root(state, action) {
 
 ## やらないこと
 
-- TURN（中継）。下の「要確認」1
 - 司会のリモコン・遅延ハンデ・スマホに問題文を出すこと
 - 自前のシグナリングサーバー
 
@@ -326,7 +325,7 @@ function root(state, action) {
 
 ## 要確認
 
-1. **TURN を入れるか。** PeerJS は無料の TURN（アカウント不要）を既定で持つ。仕様の「やらないこと」の理由（アカウント作成が要る）には当たらない。ただし生きているか未確定で、中継される人は押しが遅れて届く。v1 では入れず、実機で直結できない人が多ければ入れる案を推す
+1. **TURN を入れるか。** 2026-12-10 に決着。全員を Cloudflare の中継経由にした（決定記録 006）。PeerJS 既定の無料 TURN は届かなかった
 2. **`unavailable-id` が続く時間。** PeerJS のサーバーが古い ID を放すまでの時間は未確認（60秒前後という記憶だけ）。手順0で測る
 3. **macOS の Chrome でのローカルネットワーク許可。** ボードが Mac のとき許可が要るかは未確認。手順7で確かめる
 

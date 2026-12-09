@@ -3,8 +3,16 @@
 // open / signaling / connection / data / close / connectError のイベントだけ
 import { Peer } from 'peerjs';
 import { ICE_SERVERS } from './protocol.js';
+import { currentRelay, loadRelay } from './ice.js';
 
 const RECONNECT_MAX_MS = 10000;
+const RELAY_REFRESH_MS = 10 * 60 * 1000;
+
+// 中継の入場券があれば全員を中継経由にする（届く遅れを全員でそろえる）。無ければ直接つなぐ
+function iceConfig() {
+  const relay = currentRelay();
+  return relay ? { iceServers: relay, iceTransportPolicy: 'relay' } : { iceServers: ICE_SERVERS };
+}
 
 export function createPeerTransport({ id = null } = {}) {
   const handlers = {};
@@ -18,8 +26,14 @@ export function createPeerTransport({ id = null } = {}) {
     if (!destroyed) for (const fn of handlers[ev] ?? []) fn(...args);
   };
 
-  const options = { config: { iceServers: ICE_SERVERS }, debug: 0 };
+  const options = { config: iceConfig(), debug: 0 };
   const peer = id ? new Peer(id, options) : new Peer(options);
+  // 入場券には期限があるので、ときどき取り直して次の接続から使う（PeerJS は接続ごとに options.config を読む）
+  const refreshTimer = setInterval(() => {
+    loadRelay().then(() => {
+      if (!destroyed) peer.options.config = iceConfig();
+    });
+  }, RELAY_REFRESH_MS);
 
   // シグナリングが切れても Peer は destroy しない（destroy はデータ接続も閉じる）。間隔を空けてつなぎ直す
   function scheduleReconnect() {
@@ -109,6 +123,7 @@ export function createPeerTransport({ id = null } = {}) {
       (handlers[ev] ??= []).push(fn);
     },
     connect(peerId) {
+      peer.options.config = iceConfig();
       const conn = peer.connect(peerId, { reliable: true, serialization: 'json' });
       if (!conn) {
         // シグナリングが切れていると作れない。少し待って失敗として知らせる
@@ -134,6 +149,7 @@ export function createPeerTransport({ id = null } = {}) {
       if (destroyed) return;
       destroyed = true;
       if (reconnectTimer != null) clearTimeout(reconnectTimer);
+      clearInterval(refreshTimer);
       peer.destroy();
     },
     // 直結の候補の種類（host / srflx / relay）。接続テストの詳細に出す

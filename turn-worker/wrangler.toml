@@ -1,0 +1,6 @@
+# スマホ早押しの中継（Cloudflare Realtime TURN）の入場券を配る Pages Functions
+# 鍵は secret に置く: TURN_KEY_ID と TURN_KEY_API_TOKEN（npx wrangler pages secret put で入れる。Git には書かない）
+# URL に account の workers.dev の名前が出ないよう、Workers ではなく Pages に置く
+name = "qsb-turn"
+pages_build_output_dir = "public"
+compatibility_date = "2026-12-01"

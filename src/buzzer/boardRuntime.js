@@ -1,9 +1,11 @@
 // ボードでスマホ早押しを動かす部品。Peer・タイマー・音・二重起動の鍵・画面の消灯防止を
 // モジュールで1つだけ持つ（React の StrictMode で effect が2回走っても増えないように）
 import { playBuzz } from './sound.js';
+import { currentRelay, loadRelay } from './ice.js';
 
 const listeners = new Set();
-let runtime = { roomId: null, status: 'off', error: null, session: null };
+let runtime = { roomId: null, status: 'off', error: null, session: null, relay: false };
+let relayTimer = null;
 let generation = 0;
 let releaseLock = null;
 let wakeLock = null;
@@ -96,7 +98,11 @@ export async function startBuzzer(store, roomId) {
 
   let mods;
   try {
-    mods = await Promise.all([import('./transportPeer.js'), import('./sessionBoard.js')]);
+    // 中継の入場券は Peer を作る前に取る。5秒で取れなければ直接つなぐ方式で始める
+    [mods] = await Promise.all([
+      Promise.all([import('./transportPeer.js'), import('./sessionBoard.js')]),
+      loadRelay({ timeoutMs: 5000 }),
+    ]);
   } catch {
     // デプロイで古いファイルが消えたときなど
     if (gen === generation) set({ status: 'error', error: 'loadFailed' });
@@ -109,11 +115,16 @@ export async function startBuzzer(store, roomId) {
   unsubscribeStore = watchSound(store);
   document.addEventListener('visibilitychange', onVisible);
   requestWakeLock();
-  set({ status: 'running', session });
+  relayTimer = setInterval(() => {
+    loadRelay().then(() => set({ relay: currentRelay() != null }));
+  }, 10 * 60 * 1000);
+  set({ status: 'running', session, relay: currentRelay() != null });
 }
 
 export function stopBuzzer() {
   generation++;
+  clearInterval(relayTimer);
+  relayTimer = null;
   unsubscribeSession?.();
   unsubscribeStore?.();
   unsubscribeSession = unsubscribeStore = null;

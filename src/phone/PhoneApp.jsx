@@ -31,8 +31,12 @@ function getPhone(roomId) {
 
 // PeerJS は使うときに読み込む。読めないときは再読み込みを促す
 let transportFactory = null;
-const ready = import('../buzzer/transportPeer.js').then(
-  (m) => {
+// 中継の入場券も先に取る。4秒で取れなければ直接つなぐ方式で始める
+const ready = Promise.all([
+  import('../buzzer/transportPeer.js'),
+  import('../buzzer/ice.js').then((m) => m.loadRelay({ timeoutMs: 4000 })).catch(() => null),
+]).then(
+  ([m]) => {
     transportFactory = m.createPeerTransport;
   },
   () => {
