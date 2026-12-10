@@ -21,6 +21,7 @@
 - 古い保存データの `mode` と `score/update`・`circle/record` の履歴は、読み込み時に `rule` と `answer/record` へ読み替える（`persistence.js`）。この読み替えは消さない
 - 勝ち抜け・失格（`finish`）が決まった人の○✕は `applyAnswer()` が受け付けない。ロックは reducer では見ず、ボタン側で止める（阻止やサバイバルの減点はロック中の人にも入る）
 - 問題の数を使うルールは `usesQuestions: true` を持ち、画面に「第n問」とスルー（`QuestionBar`）が出る。`applyAnswer()` の result は `ANSWER_RESULTS`（correct / wrong / through / convert）。スルーは `playerId: null` で問題を1つ進め、換算（ルールの `convert()`）は問題を進めず休み中でもできる。休み中（`isResting`: `questionNo + 1 <= restUntil`）の○✕と、`params.limit`（問題数の上限）に達したあとの操作は全部受け付けない。ボタンの無効化も同じ条件にそろえる
+- チーム戦のルールでチームが1つも無いときは `withStarterTeams()`（`src/store/initialState.js`）が2チームを用意する。ルールを切り替えたときと、保存を読み込んだときに通す
 - チーム戦のルール（AQL）は `usesTeams: true` を持ち、○✕の対象が `state.players` ではなく `state.slots`（枠）になる。**○✕・undo・リセットを書くときは `poolKey(state.rule)` を通す**。チームと枠の増減は試合前だけ（`canEditTeams`）。設計は `docs/decisions/004_aql-team-slots.md`
 - `playerView()` に `questionNo` を渡すと「休み あと○問」の札が付く
 - `app/clear` は reducer の外（`createBoardStore()` の dispatch）で `clearStorage()` を呼んでいる。reducer に副作用を書かない

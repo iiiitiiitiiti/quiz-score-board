@@ -1,4 +1,4 @@
-import { initialState, QUESTION_PLACEHOLDER_INDEX } from './initialState.js';
+import { initialState, withStarterTeams, QUESTION_PLACEHOLDER_INDEX } from './initialState.js';
 import { PLAY_FIELDS, FINISH_VALUES, ANSWER_RESULTS, initialPlayFields, normalizeRule, defaultRule } from '../rules/index.js';
 
 const STORAGE_KEY = 'quiz-scoreboard:v1';
@@ -174,6 +174,8 @@ export function loadState() {
     return {
       ...initialState,
       ...safe,
+      // チーム戦のままチームが無い保存（2チームを用意する前の版で保存したもの・全部消したもの）にも2つ用意する
+      teams: withStarterTeams(safe.rule, safe.teams),
       currentIndex: Math.min(
         Math.max(safe.currentIndex, safe.questions.length > 0 ? QUESTION_PLACEHOLDER_INDEX : 0),
         Math.max(0, safe.questions.length - 1)

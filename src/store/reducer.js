@@ -1,4 +1,4 @@
-import { initialState, clampIndex, QUESTION_PLACEHOLDER_INDEX } from './initialState.js';
+import { initialState, clampIndex, withStarterTeams, QUESTION_PLACEHOLDER_INDEX } from './initialState.js';
 import { PLAY_FIELDS, applyAnswer, initialPlayFields, normalizeRule, getRule, poolKey } from '../rules/index.js';
 
 // 変わったプレイヤーの PLAY_FIELDS だけを前後の値で残す
@@ -72,10 +72,8 @@ export function appReducer(state, action) {
       // 点数の意味が変わるため、PLAY_FIELDS・問題の数・履歴を戻す（確認は画面側で出す）
       const rule = normalizeRule(action.payload);
       if (teamLimitError(rule, state.teams, state.slots)) return state;
-      // チーム戦に切り替えたときチームが無ければ2つ用意する。足すのは「チームを追加」から
-      const teams = getRule(rule.id).usesTeams && state.teams.length === 0
-        ? ['チームA', 'チームB'].map((name) => ({ id: crypto.randomUUID(), name }))
-        : state.teams;
+      // チーム戦に切り替えたときチームが無ければ2つ用意する
+      const teams = withStarterTeams(rule, state.teams);
       return {
         ...state,
         rule,

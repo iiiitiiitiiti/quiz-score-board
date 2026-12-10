@@ -186,3 +186,18 @@ test('AQL に切り替えたときチームが無ければ2つ用意する。あ
   s = appReducer(s, { type: 'rule/set', payload: { id: 'aql', params: {} } });
   assert.equal(s.teams.length, 2);
 });
+
+test('AQL のままチームが無い保存を読むと2つ用意する。チームがあれば足さない', () => {
+  const s = appReducer(initialState, { type: 'rule/set', payload: { id: 'aql', params: {} } });
+  saveState({ ...s, teams: [] });
+  const r = loadState();
+  assert.deepEqual(r.teams.map((t) => t.name), ['チームA', 'チームB']);
+  assert.equal(new Set(r.teams.map((t) => t.id)).size, 2);
+
+  saveState({ ...s, teams: [s.teams[0]] });
+  assert.equal(loadState().teams.length, 1);
+
+  // チーム戦でないルールでは足さない
+  saveState({ ...initialState, teams: [] });
+  assert.equal(loadState().teams.length, 0);
+});

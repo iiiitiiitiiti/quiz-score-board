@@ -1,10 +1,17 @@
-import { defaultRule } from '../rules/index.js';
+import { defaultRule, getRule } from '../rules/index.js';
 
 // questions がインポート済みだがまだ問題を表示していない状態を表す sentinel 値
 export const QUESTION_PLACEHOLDER_INDEX = -1;
 
 export function isQuestionPlaceholder(index) {
   return index === QUESTION_PLACEHOLDER_INDEX;
+}
+
+// チーム戦のルールでチームが1つも無いときに用意する2チーム。足すのは「チームを追加」から
+// ルールを切り替えたとき（reducer の rule/set）と、保存を読み込んだとき（persistence の loadState）に使う
+export function withStarterTeams(rule, teams) {
+  if (!getRule(rule.id).usesTeams || teams.length > 0) return teams;
+  return ['チームA', 'チームB'].map((name) => ({ id: crypto.randomUUID(), name }));
 }
 
 export const initialState = {
