@@ -34,8 +34,6 @@ export function scoreText(app, target) {
 
 export function createBoardSession({
   store, createTransport, roomId, clock = realClock, maxPlayers = MAX_PLAYERS, maxViewers = MAX_VIEWERS,
-  // 司会の合言葉は部屋と別に変えられるので、確かめるたびに読む
-  getHostKey = () => null,
 }) {
   const peerId = PEER_PREFIX + roomId;
   const conns = new Map(); // connId -> { clientId }
@@ -55,8 +53,6 @@ export function createBoardSession({
   // 履歴が動く（○✕・元に戻す・やり直し・リセット）たびに増やす。司会の操作の見張りに使う
   // historyIndex だけだと ✕→元に戻す→やり直し→元に戻す で同じ値に戻ってしまう
   let stamp = 0;
-  // 入れ替えで外した司会。つなぎ直し（takeover なし）で今の司会を追い出さないよう覚えておく
-  const replacedHosts = new Set();
   let lastHistory = null;
   let lastHistoryIndex = null;
   let info = null;
@@ -280,29 +276,13 @@ export function createBoardSession({
   function onHello(connId, conn, m) {
     const now = clock.now();
     if (m.role === 'host') {
-      // 合言葉が違えば断って切る（子機はつなぎ直さずに止まる）
-      const key = getHostKey();
-      if (!key || m.hostKey !== key) {
-        send(connId, msg('kicked', { code: 'badKey' }));
-        closeLater(connId);
-        return;
-      }
-      // 外された司会がスリープから戻って自動でつなぎ直しても、今の司会は追い出さない
-      // QR を読み直す・「もう一度つなぐ」を押したとき（takeover）だけ入れ替える
-      if (replacedHosts.has(m.clientId) && !m.takeover) {
-        send(connId, msg('kicked', { code: 'hostReplaced' }));
-        closeLater(connId);
-        return;
-      }
-      replacedHosts.delete(m.clientId);
-      // 司会は1台だけ。後から来た方に入れ替える
+      // 司会は1台だけ。つながっている司会がほかにいれば断り、子機には役割を選び直してもらう
+      // 切れたままの司会は外して、新しく選んだ子機に替える
       for (const x of [...clients.values()]) {
         if (x.role !== 'host' || x.clientId === m.clientId) continue;
-        replacedHosts.add(x.clientId);
         if (x.connId != null) {
-          send(x.connId, msg('kicked', { code: 'hostReplaced' }));
-          conns.delete(x.connId);
-          closeLater(x.connId);
+          send(connId, msg('error', { code: 'hostTaken' }));
+          return;
         }
         clients.delete(x.clientId);
       }
@@ -645,10 +625,6 @@ export function createBoardSession({
       return info;
     },
     kick,
-    // 司会の合言葉を作り直したら、今の司会を外す
-    kickHosts() {
-      for (const c of [...clients.values()]) if (c.role === 'host') kick(c.clientId);
-    },
     getStats(clientId) {
       const c = clients.get(clientId);
       return c?.connId != null && transport?.getStats ? transport.getStats(c.connId) : Promise.resolve(null);

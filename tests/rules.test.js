@@ -46,7 +46,7 @@ test('○で問題の数が進み、✕では進まない', () => {
   assert.equal(get(g, 'B').wrong, 1);
 });
 
-test('プラス1マイナス1: 勝ち抜け点に達したら勝ち抜け。0なら無し', () => {
+test('+1/-1: 勝ち抜け点に達したら勝ち抜け。0なら無し', () => {
   const g = play(setup('plus-minus', ['A', 'B'], { correctPoints: 2, wrongPoints: 1, target: 4 }), 'A:o', 'A:x', 'A:o', 'A:o');
   assert.equal(get(g, 'A').score, 5);
   assert.equal(get(g, 'A').finish, 'won');
@@ -342,4 +342,80 @@ test('params はおかしな値を既定値で埋める', () => {
   assert.deepEqual(normalizeRule({ id: 'pass', params: { blocker: 'x' } }).params.blocker, 'all');
   assert.equal(normalizeRule({ id: 'unknown' }).id, 'free-score');
   assert.deepEqual(defaultRule(), { id: 'free-score', params: {} });
+});
+
+test('Freeze10: ✕のたびに休みが1問・2問と増え、失格は無い。○10個で勝ち抜け', () => {
+  // ✕の問題とその後の n 問が休み（1問目の✕で2問目まで）
+  let g = play(setup('freeze10'), 'A:x');
+  assert.equal(get(g, 'A').restUntil, 2);
+  g = play(g, 'B:o', 'B:o', 'A:x');
+  assert.equal(get(g, 'A').restUntil, 3 + 2);
+  g = play(g, 'B:o', 'B:o', 'B:o', 'A:x');
+  assert.equal(get(g, 'A').finish, 'none');
+  assert.equal(get(g, 'A').wrong, 3);
+  const w = play(setup('freeze10', ['A']), ...Array(10).fill('A:o'));
+  assert.equal(get(w, 'A').finish, 'won');
+});
+
+test('Swedish10: ✕の数は○の数で決まる（0→1・1〜2→2・3〜5→3・6〜→4）。10個で失格', () => {
+  let g = play(setup('swedish10'), 'A:x');
+  assert.equal(get(g, 'A').wrong, 1);
+  g = play(g, 'A:o', 'A:x');
+  assert.equal(get(g, 'A').wrong, 3);
+  g = play(g, 'A:o', 'A:o', 'A:x');
+  assert.equal(get(g, 'A').wrong, 6);
+  g = play(g, 'A:o', 'A:o', 'A:o', 'A:x');
+  assert.equal(get(g, 'A').wrong, 10);
+  assert.equal(get(g, 'A').finish, 'out');
+  const w = play(setup('swedish10', ['B']), ...Array(10).fill('B:o'));
+  assert.equal(get(w, 'B').finish, 'won');
+});
+
+test('3 points ahead: 3点差の線より上が枠以下なら勝ち抜け', () => {
+  const g = play(setup('3points-ahead', ['A', 'B', 'C', 'D'], { winners: 3 }), 'A:o', 'A:o', 'A:o');
+  assert.equal(get(g, 'A').finish, 'won');
+  assert.equal(get(g, 'B').finish, 'none');
+});
+
+test('3 points ahead: 線より上が枠より多ければ、線より下が失格（4,4,4,3,3,3,0,0,0 の例）', () => {
+  const names = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I'];
+  let g = setup('3points-ahead', names, { winners: 3 });
+  g = { ...g, players: g.players.map((p, i) => ({ ...p, score: [4, 4, 3, 3, 3, 3, 0, 0, 0][i] })) };
+  g = play(g, 'C:o');
+  assert.deepEqual(['G', 'H', 'I'].map((id) => get(g, id).finish), ['out', 'out', 'out']);
+  assert.deepEqual(['A', 'B', 'C', 'D', 'E', 'F'].map((id) => get(g, id).finish), Array(6).fill('none'));
+});
+
+test('3 points ahead: ✕はほかに残っている人数だけ休み、5回で失格。残りが枠以下なら全員勝ち抜け', () => {
+  let g = play(setup('3points-ahead', ['A', 'B', 'C', 'D'], { winners: 3 }), 'A:x');
+  assert.equal(get(g, 'A').restUntil, 1 + 3);
+  g = { ...g, players: g.players.map((p) => (p.id === 'D' ? { ...p, wrong: 4 } : p)) };
+  g = play(g, 'D:x');
+  assert.equal(get(g, 'D').finish, 'out');
+  assert.deepEqual(['A', 'B', 'C'].map((id) => get(g, id).finish), ['won', 'won', 'won']);
+});
+
+test('round trip: 前半は○で自分+1・✕でほかの人+1。13点で後半へ', () => {
+  let g = play(setup('round-trip'), 'A:o', 'B:x');
+  assert.deepEqual(['A', 'B', 'C'].map((id) => get(g, id).score), [2, 0, 1]);
+  assert.equal(get(g, 'A').stage, 0);
+  g = play(g, ...Array(11).fill('A:o'));
+  assert.equal(get(g, 'A').score, 13);
+  assert.deepEqual(g.players.map((p) => p.stage), [1, 1, 1]);
+  assert.equal(playerView(g.rule, get(g, 'A'), g.players).sub, '後半');
+});
+
+test('round trip: 後半は○でほかの人−1・✕で自分−1。0点で失格、失格が出たら✕は動かない。最後の1人が優勝', () => {
+  let g = setup('round-trip', ['A', 'B', 'C']);
+  g = { ...g, players: g.players.map((p) => ({ ...p, stage: 1, score: { A: 5, B: 1, C: 2 }[p.id] })) };
+  g = play(g, 'A:x');
+  assert.equal(get(g, 'A').score, 4);
+  g = play(g, 'A:o');
+  assert.equal(get(g, 'B').finish, 'out');
+  assert.equal(get(g, 'C').score, 1);
+  g = play(g, 'A:x');
+  assert.equal(get(g, 'A').score, 4);
+  g = play(g, 'A:o');
+  assert.equal(get(g, 'C').finish, 'out');
+  assert.equal(get(g, 'A').finish, 'won');
 });

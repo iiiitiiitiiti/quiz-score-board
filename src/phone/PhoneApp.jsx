@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { isValidRoomId, isValidHostKey, loadPhoneEntry, savePhoneEntry } from '../buzzer/storage.js';
+import { isValidRoomId, loadPhoneEntry, savePhoneEntry } from '../buzzer/storage.js';
 import { createPhoneSession } from '../buzzer/sessionPhone.js';
 import { formatGap, ordinal } from '../buzzer/actions.js';
 import { NAME_MAX } from '../buzzer/protocol.js';
@@ -14,28 +14,17 @@ const clock = {
 let phone = null;
 let loadError = false;
 
-// 司会用のリンクは #host=合言葉 を持つ（# の後ろはサーバーへ送られない）
-function hostKeyFromHash() {
-  const key = new URLSearchParams(location.hash.slice(1)).get('host');
-  return isValidHostKey(key) ? key : null;
-}
-
 function getPhone(roomId) {
   if (phone || loadError) return phone;
-  const hostKey = hostKeyFromHash();
-  // 司会は部屋ごとに別の clientId を持つ。同じブラウザの押す人のタブと入れ替わり合わないため
-  const entryKey = hostKey ? `${roomId}#host` : roomId;
-  const entry = loadPhoneEntry(entryKey);
+  const entry = loadPhoneEntry(roomId);
   phone = createPhoneSession({
     createTransport: (opts) => transportFactory(opts),
     roomId,
     clientId: entry.clientId,
-    // 保存済みの役割より、司会用のリンクで開いたことを優先する
-    role: hostKey ? 'host' : entry.role === 'host' ? null : entry.role,
-    binding: hostKey ? null : entry.binding,
-    hostKey,
+    role: entry.role,
+    binding: entry.binding,
     clock,
-    onSave: (patch) => savePhoneEntry(entryKey, patch),
+    onSave: (patch) => savePhoneEntry(roomId, patch),
   });
   return phone;
 }
@@ -68,8 +57,6 @@ const STOP_TEXT = {
   full: '満員です。押す人は15台、観戦の人は10台までです',
   byHost: 'ボードから外されました',
   version: 'ページを再読み込みしてください',
-  badKey: '司会用のリンクが古くなっています。ボードの司会用 QR を読み直してください',
-  hostReplaced: '別のスマホが司会になりました',
 };
 
 function useWakeLock(active) {
@@ -154,15 +141,19 @@ function LinkBanner({ s }) {
   );
 }
 
-function RoleChooser({ session }) {
+function RoleChooser({ session, s }) {
   return (
     <Center title="早押しに参加します">
       <div className="w-full max-w-sm flex flex-col gap-3">
+        {s.error === 'hostTaken' && <p className="text-sm font-bold text-ng">ほかのスマホが司会をしています</p>}
         <button type="button" onClick={() => session.setRole('player')} className={`${BIG_BUTTON} bg-lamp text-stage`}>
           押す
         </button>
         <button type="button" onClick={() => session.setRole('viewer')} className={`${BIG_BUTTON} bg-panel border border-panel-edge`}>
           観戦
+        </button>
+        <button type="button" onClick={() => session.setRole('host')} className="mt-2 py-3 rounded-xl text-base font-semibold text-ink-dim underline">
+          司会（○✕を付けるリモコン）
         </button>
       </div>
     </Center>
@@ -324,7 +315,9 @@ function Buzzer({ session, s }) {
       <p className={`px-4 pt-2 pb-3 text-center text-2xl font-black min-h-[3.5rem] ${TONE[status.tone]}`} aria-live="assertive">
         {status.text}
       </p>
-      <div className="flex-1 px-4 pb-3 flex items-center justify-center">
+      <div className="flex-1" />
+      {/* ボタンは画面の真ん中に置く（上の名前と下のリンクの高さの差で下にずれないように） */}
+      <div className="fixed inset-0 px-4 flex items-center justify-center pointer-events-none">
         <button
           type="button"
           // 主ポインターの主ボタンで、触れた瞬間に送る（click より早い）。続いて来る click では送らない
@@ -342,7 +335,7 @@ function Buzzer({ session, s }) {
           onContextMenu={(e) => e.preventDefault()}
           aria-disabled={!pressable}
           aria-label={status.rank ? `押す（${status.rank}）` : '押す'}
-          className={`buzz-button relative aspect-square w-[min(72vw,52vh)] rounded-full touch-none select-none flex flex-col items-center justify-center font-black ${
+          className={`buzz-button pointer-events-auto relative aspect-square w-[min(72vw,52vh)] rounded-full touch-none select-none flex flex-col items-center justify-center font-black ${
             held && pressable ? 'is-held' : ''
           } ${flash ? 'tone-flash' : status.first ? 'tone-first' : status.rank ? 'tone-ranked' : pressable ? 'tone-ready' : 'tone-off'}`}
         >
@@ -485,6 +478,7 @@ function Remote({ session, s }) {
             </ul>
           </section>
         )}
+        <button type="button" onClick={() => session.setRole('viewer')} className="mt-auto self-center text-sm text-ink-dim underline">司会をやめて観戦にする</button>
       </div>
     </Screen>
   );
@@ -508,16 +502,16 @@ function PhoneMain({ session }) {
       <Center title={STOP_TEXT[s.stopReason] ?? 'つながっていません'}>
         <button
           type="button"
-          onClick={() => (s.stopReason === 'version' || s.stopReason === 'badKey' ? location.reload() : session.retry())}
+          onClick={() => (s.stopReason === 'version' ? location.reload() : session.retry())}
           className="px-6 py-3 rounded-xl bg-lamp text-stage font-bold"
         >
-          {s.stopReason === 'version' || s.stopReason === 'badKey' ? '再読み込み' : 'もう一度つなぐ'}
+          {s.stopReason === 'version' ? '再読み込み' : 'もう一度つなぐ'}
         </button>
       </Center>
     );
   }
   if (s.role === 'host') return <Remote session={session} s={s} />;
-  if (!s.role) return <RoleChooser session={session} />;
+  if (!s.role) return <RoleChooser session={session} s={s} />;
   if (s.role === 'viewer') return <Watch session={session} s={s} />;
   if (!s.binding || !s.view?.me) return <Join session={session} s={s} />;
   return <Buzzer session={session} s={s} />;

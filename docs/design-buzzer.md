@@ -206,7 +206,7 @@ function root(state, action) {
 
 | 向き | t | 中身 |
 |---|---|---|
-| 子機→親機 | `hello` | clientId・role（`player` / `viewer` / `host`）・binding（前に選んだ人。無ければ null）。host は binding の代わりに hostKey と takeover |
+| 子機→親機 | `hello` | clientId・role（`player` / `viewer` / `host`）・binding（前に選んだ人。無ければ null）。host は binding を持たない |
 | 子機→親機 | `select` | binding（個人戦は playerId、AQL は slotId と名前） |
 | 子機→親機 | `addName` | 名前・（AQL なら）teamId |
 | 子機→親機 | `press` | seq・boot・boardBoot・epoch |
@@ -219,10 +219,10 @@ function root(state, action) {
 | 親機→子機 | `ack` | seq・boot |
 | 親機→子機 | `stale` | 捨てた press の seq（あとに最新の `view` が続く） |
 | 親機→子機 | `pong` | 受けた時刻をそのまま返す |
-| 親機→子機 | `replaced` / `kicked` / `error` | 理由（`full`・`version`・`badKey`・`hostReplaced`・`unknownBinding`・`nameTaken`・`slotFull` など） |
+| 親機→子機 | `replaced` / `kicked` / `error` | 理由（`full`・`version`・`hostTaken`・`unknownBinding`・`nameTaken`・`slotFull` など） |
 | 両向き | `part` | 15,000 バイトを超えたメッセージを分けたもの（id・i・n・chunk）。受け手が組み立てる |
 
-- 司会（role `host`）: 合言葉 hostKey はボードの設定（`quiz-scoreboard:buzzer:v1`）に部屋IDと別に持ち、司会用の URL `?join=部屋ID#host=合言葉` の # の後ろに載せる（サーバーへ送られない）。合言葉が違えば `kicked`（`badKey`）で、子機はつなぎ直さずに止まる。司会は1台だけで、合言葉の合う2台目が来たら前の司会に `kicked`（`hostReplaced`）を送って外す。外した clientId は覚えておき、その子機が自動でつなぎ直しても断る。hello の `takeover` が true（ページを開いた直後と「もう一度つなぐ」）のときだけ入れ替える（知らせが届かず眠っていた前の司会が、起きて今の司会を追い出さないように）。合言葉は App の state から `setHostKey` で親機に渡す。子機は司会の clientId を `部屋ID#host` の欄に別に持ち、同じブラウザの押す人と入れ替わり合わない
+- 司会（role `host`）: 参加用の QR の役割の選択で「司会」を選ぶと、hello の role を `host` にする（2026-12-10 に司会用の別 QR と合言葉をやめた）。司会は1台だけ。つながっている司会がほかにいれば、親機は `error`（`hostTaken`）を返して登録しない。子機は役割を未選択に戻し、選び直してもらう。切れたままの司会の記録は、新しい司会が来たときに消す
 - `cmd` の見張り: 親機は boardBoot・epoch・stamp（履歴が動くたびに増やす番号）と seen（見ていた答える番。誰もいなければ null）が今のものと一致したときだけ通す。○✕は target（付ける人）が無ければ通さず、付けるかは `canJudge` で決める。答える番でない人にも付けられる（全員の一覧から）。seen をスルーやリセットでも見るのは、誰も押していない画面からのスルーが、届く直前の押しを消さないようにするため。子機は返事（ack・stale）を待つあいだ次の cmd を送らない。違えば `stale` と最新の `remote` を返す。historyIndex で見ないのは、✕→元に戻す→やり直し→元に戻すで同じ値に戻り、遅れて届いた✕が通るため（試験で見つけた）。(clientId, boot, seq) で重複を捨て、つなぎ直したあとは送り直さない
 - `view` の binding は、子機が「一覧に無い」から加わったときに自分の binding を知るために使う（実装時に足した）。`select` の binding が null なら選び直し（未選択に戻す）
 - 親機は形の合わないメッセージを捨てる。名前は前後の空白を除いて30字まで。今の30字の制限は入力欄（`maxLength`）にしか無いので、親機で切る

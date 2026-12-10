@@ -53,5 +53,5 @@ test('問題文か解答の列が無ければ、足りない列の名前を伝�
 });
 
 test('データの行が無ければエラーにする', () => {
-  assert.throws(() => parseQuestionsText('No,問題文,解答\n'), /有効な問題データ/);
+  assert.throws(() => parseQuestionsText('No,問題文,解答\n'), /読み込める問題/);
 });

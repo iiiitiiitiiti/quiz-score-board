@@ -2,7 +2,7 @@ import { updatePlayer, finishWhere, FINISH_WON } from './helpers.js';
 
 export default {
   id: 'plus-minus',
-  name: 'プラス1マイナス1',
+  name: '+1/-1',
   description: '○で点が増え、✕で点が減ります。勝ち抜け点に達したら勝ち抜けです。',
   labels: { correct: '○', wrong: '✕' },
   params: [

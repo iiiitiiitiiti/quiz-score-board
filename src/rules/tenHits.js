@@ -4,7 +4,7 @@ import { finishWhere, FINISH_WON } from './helpers.js';
 export default {
   id: '10hits',
   name: '10hits Combo',
-  description: '続けて○を取ると連答が伸び、連答2で+1・3で+2・4で+3点。連答5か10点で勝ち抜けです。✕は連答が0に戻り、1回目は1問・2回目は2問と休みが増えます。',
+  description: '続けて○を取ると連答が伸び、連答2で+1・3で+2・4で+3点。連答5か10点で勝ち抜けです。✕で連答が0に戻り、1回目は1問・2回目は2問と休みが増えます。',
   labels: { correct: '○', wrong: '✕' },
   usesQuestions: true,
   params: [

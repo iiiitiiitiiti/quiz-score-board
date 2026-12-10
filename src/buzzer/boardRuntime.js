@@ -17,12 +17,6 @@ function set(patch) {
   for (const fn of [...listeners]) fn();
 }
 
-// 司会の合言葉。ボードの画面の今の値を App から受け取る
-let hostKeyNow = null;
-export function setHostKey(key) {
-  hostKeyNow = key;
-}
-
 export function subscribeRuntime(fn) {
   listeners.add(fn);
   return () => listeners.delete(fn);
@@ -116,7 +110,7 @@ export async function startBuzzer(store, roomId) {
   }
   if (gen !== generation) return;
   const [{ createPeerTransport }, { createBoardSession, realClock }] = mods;
-  const session = createBoardSession({ store, createTransport: createPeerTransport, roomId, clock: realClock, getHostKey: () => hostKeyNow });
+  const session = createBoardSession({ store, createTransport: createPeerTransport, roomId, clock: realClock });
   unsubscribeSession = session.subscribe(() => set({}));
   unsubscribeStore = watchSound(store);
   document.addEventListener('visibilitychange', onVisible);
@@ -141,11 +135,6 @@ export function stopBuzzer() {
   releaseLock?.();
   releaseLock = null;
   if (runtime.status !== 'off') set({ roomId: null, status: 'off', error: null, session: null });
-}
-
-// 司会用のリンク。合言葉は # の後ろに置く（サーバーへ送られず、記録に残らない）
-export function hostUrl(roomId, hostKey) {
-  return `${joinUrl(roomId)}#host=${hostKey}`;
 }
 
 // 参加用のリンク。QR にも同じものを載せる

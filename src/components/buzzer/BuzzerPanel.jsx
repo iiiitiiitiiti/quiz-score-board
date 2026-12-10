@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { ChevronDown, Copy, RefreshCw, UserX, Smartphone, Eye, SkipForward, RotateCcw, Volume2, Gamepad2 } from 'lucide-react';
-import { joinUrl, hostUrl } from '../../buzzer/boardRuntime.js';
+import { joinUrl } from '../../buzzer/boardRuntime.js';
 import { getRule } from '../../rules/index.js';
 import { throughAction, canThrough } from '../../buzzer/actions.js';
 import { audioReady, subscribeAudio, unlockAudio } from '../../buzzer/sound.js';
@@ -80,9 +80,7 @@ function ClientRow({ client, testing, session, onKick }) {
 }
 
 // スマホ早押しのパネル: 見出しの行に操作（音・スルー・リセット）、開くと参加用の QR・つながったスマホの一覧・設定
-export default function BuzzerPanel({ runtime, roomId, hostKey, onRegenerateHostKey, app, buzz, dispatch, onRegenerate }) {
-  const [showHost, setShowHost] = useState(false);
-  const [hostCopied, setHostCopied] = useState(false);
+export default function BuzzerPanel({ runtime, roomId, app, buzz, dispatch, onRegenerate }) {
   const [open, setOpen] = useState(true);
   const soundOk = useSyncExternalStore(subscribeAudio, audioReady);
   // 問題の数を使うルールのスルーは QuestionBar にある。ここには使わないルールのときだけ出す
@@ -94,7 +92,6 @@ export default function BuzzerPanel({ runtime, roomId, hostKey, onRegenerateHost
   const players = clients.filter((c) => c.role === 'player');
   const viewers = clients.filter((c) => c.role === 'viewer');
   const hostOn = clients.some((c) => c.role === 'host' && c.connected);
-  const hostLink = hostUrl(roomId, hostKey);
   const sessionKey = info?.status && info.status !== 'ready' ? info.status : null;
   const statusKey = runtime.error
     ?? (runtime.status === 'starting' ? 'starting' : sessionKey)
@@ -108,16 +105,6 @@ export default function BuzzerPanel({ runtime, roomId, hostKey, onRegenerateHost
       setTimeout(() => setCopied(false), 1500);
     } catch {
       setCopied(false);
-    }
-  };
-
-  const copyHost = async () => {
-    try {
-      await navigator.clipboard.writeText(hostLink);
-      setHostCopied(true);
-      setTimeout(() => setHostCopied(false), 1500);
-    } catch {
-      setHostCopied(false);
     }
   };
 
@@ -173,24 +160,6 @@ export default function BuzzerPanel({ runtime, roomId, hostKey, onRegenerateHost
                 {copied ? 'コピーしました' : '参加用のリンクをコピー'}
               </button>
             </div>
-            {/* 司会用の QR は参加者に見えないよう、押したときだけ出す */}
-            <button type="button" onClick={() => setShowHost((v) => !v)} aria-expanded={showHost} className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-semibold text-lamp hover:bg-lamp/15">
-              <Gamepad2 size={12} />
-              {showHost ? '司会用の QR を隠す' : '司会用の QR を出す'}
-            </button>
-            {showHost && (
-              <div className="flex flex-col items-center gap-1 rounded-xl border border-lamp/40 bg-lamp/5 p-2">
-                <QrCode url={hostLink} alt="司会用の QR コード" />
-                <button type="button" onClick={copyHost} className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-semibold bg-panel-edge/60 hover:bg-panel-edge text-ink">
-                  <Copy size={12} />
-                  {hostCopied ? 'コピーしました' : '司会用のリンクをコピー'}
-                </button>
-                <button type="button" onClick={onRegenerateHostKey} className="flex items-center gap-1 text-xs text-ink-dim hover:text-ng">
-                  <RefreshCw size={12} />
-                  司会用の QR を作り直す
-                </button>
-              </div>
-            )}
           </div>
 
           <div className="flex-1 min-w-64 flex flex-col gap-3">
@@ -225,7 +194,7 @@ export default function BuzzerPanel({ runtime, roomId, hostKey, onRegenerateHost
             {clients.length === 0 ? (
               <p className="text-sm text-ink-dim">QR コードをスマホで読むと、ここに並びます。</p>
             ) : (
-              <ul className="flex flex-col gap-1.5">
+              <ul className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-1.5">
                 {clients.map((c) => (
                   <ClientRow key={c.clientId} client={c} testing={buzz.testing} session={runtime.session} onKick={kick} />
                 ))}

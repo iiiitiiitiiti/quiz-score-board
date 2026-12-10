@@ -53,6 +53,8 @@ async function buildFontCss(text) {
   }
 }
 
+const SHARE_PADDING = 48; // 画像の四辺の余白（px）
+
 // 画面を変えずにボタン類を外すため、画面の外に複製を作って撮る。
 // 描画時に間引く方法（modern-screenshot の filter）は、高さが元のままで空きが残る
 function mountShareCopy(node) {
@@ -64,11 +66,28 @@ function mountShareCopy(node) {
     el.style.transform = '';
     el.style.transition = '';
   });
-  copy.style.minHeight = '0';
+  // SNS で見やすい形にする。横は中身の幅だけにして左右の空きを除き、四辺に同じ余白を付ける
+  // 横長すぎると縮んで読みにくいので、高さは横幅の 9/16 以上にして中身を上下の真ん中に置く
+  const inner = node.firstElementChild;
+  const contentWidth = inner ? inner.getBoundingClientRect().width : node.offsetWidth;
+  const width = Math.round(contentWidth + SHARE_PADDING * 2);
+  copy.style.minHeight = `${Math.round((width * 9) / 16)}px`;
+  copy.style.padding = `${SHARE_PADDING}px`;
+  copy.style.boxSizing = 'border-box';
+  copy.style.display = 'flex';
+  copy.style.flexDirection = 'column';
+  copy.style.justifyContent = 'center';
+  const copyInner = copy.firstElementChild;
+  if (copyInner) {
+    copyInner.style.margin = '0';
+    copyInner.style.padding = '0';
+    copyInner.style.width = `${contentWidth}px`;
+    copyInner.style.maxWidth = 'none';
+  }
 
   const holder = document.createElement('div');
   holder.inert = true;
-  holder.style.cssText = `position:fixed;top:0;left:-99999px;width:${node.offsetWidth}px`;
+  holder.style.cssText = `position:fixed;top:0;left:-99999px;width:${width}px`;
   holder.append(copy);
   document.body.append(holder);
   return { copy, unmount: () => holder.remove() };

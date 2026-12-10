@@ -72,9 +72,14 @@ export function appReducer(state, action) {
       // 点数の意味が変わるため、PLAY_FIELDS・問題の数・履歴を戻す（確認は画面側で出す）
       const rule = normalizeRule(action.payload);
       if (teamLimitError(rule, state.teams, state.slots)) return state;
+      // チーム戦に切り替えたときチームが無ければ2つ用意する。足すのは「チームを追加」から
+      const teams = getRule(rule.id).usesTeams && state.teams.length === 0
+        ? ['チームA', 'チームB'].map((name) => ({ id: crypto.randomUUID(), name }))
+        : state.teams;
       return {
         ...state,
         rule,
+        teams,
         players: resetPlayFields(state.players, rule),
         slots: resetPlayFields(state.slots, rule),
         questionNo: 0,

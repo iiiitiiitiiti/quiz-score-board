@@ -4,7 +4,7 @@ export const PROTOCOL_VERSION = 1;
 export const NAME_MAX = 30;
 export const MAX_PLAYERS = 15;
 export const MAX_VIEWERS = 10;
-export const MAX_HOSTS = 1; // 司会のリモコン（司会用の QR から入る）
+export const MAX_HOSTS = 1; // 司会のリモコン（参加用の QR から「司会」を選ぶ）
 export const HOST_OPS = ['correct', 'wrong', 'through', 'reset', 'undo', 'redo'];
 // PeerJS 1.5.5 の JSON は 16,300 バイト以上を送れない。余裕を見てこれを超えたら分ける
 export const PART_BYTES = 15000;
@@ -41,7 +41,7 @@ export function checkFromPhone(m) {
   if (m.v !== PROTOCOL_VERSION) return 'version';
   switch (m.t) {
     case 'hello':
-      if (m.role === 'host') return isStr(m.clientId, 64) && isStr(m.hostKey, 64) && (m.takeover == null || typeof m.takeover === 'boolean') ? m : null;
+      if (m.role === 'host') return isStr(m.clientId, 64) ? m : null;
       return isStr(m.clientId, 64) && (m.role === 'player' || m.role === 'viewer') && isValidBinding(m.binding) ? m : null;
     case 'select':
       // binding が null なら選び直し（未選択に戻す）

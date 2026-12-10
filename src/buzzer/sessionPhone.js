@@ -10,7 +10,7 @@ const ACK_WAIT_MS = 1500;
 const BACKOFF_MAX_MS = 10000;
 
 export function createPhoneSession({
-  createTransport, roomId, clientId, role = null, binding = null, hostKey = null, clock, random = Math.random, onSave = () => {},
+  createTransport, roomId, clientId, role = null, binding = null, clock, random = Math.random, onSave = () => {},
 }) {
   const boardPeerId = PEER_PREFIX + roomId;
   const boot = randomId(12); // 起動ごとの乱数。seq と組で押しの重複を見分ける
@@ -32,7 +32,6 @@ export function createPhoneSession({
   let freshWatch = true;
   let freshRemote = true;
   let staleHold = false; // stale の直後に届く remote 1件では、取り消しの知らせを消さない
-  let takeover = true; // 司会: ページを開いた直後と「もう一度つなぐ」のときだけ、今の司会と入れ替わる
   let started = false;
 
   let s = {
@@ -49,7 +48,7 @@ export function createPhoneSession({
     rtt: null,
     notice: null, // sent / stale / unconfirmed / replaced
     pressedAt: 0,
-    stopReason: null, // full / byHost / version / badKey / hostReplaced
+    stopReason: null, // full / byHost / version
     error: null, // 名前を足せなかったなどの理由
   };
 
@@ -87,11 +86,6 @@ export function createPhoneSession({
 
   function sendHello() {
     if (!s.role) return; // 押すか観戦かを選ぶまでは名乗らない
-    if (s.role === 'host') {
-      send(msg('hello', { clientId, role: 'host', hostKey, takeover }));
-      takeover = false;
-      return;
-    }
     send(msg('hello', { clientId, role: s.role, binding: s.role === 'player' ? s.binding : null }));
   }
 
@@ -173,11 +167,15 @@ export function createPhoneSession({
         set({ binding: null, notice: 'replaced' });
         break;
       case 'kicked':
-        stop(['full', 'badKey', 'hostReplaced'].includes(m.code) ? m.code : 'byHost');
+        stop(m.code === 'full' ? 'full' : 'byHost');
         break;
       case 'error':
         if (m.code === 'version') stop('version');
-        else set({ error: m.code });
+        else if (m.code === 'hostTaken') {
+          // ほかのスマホが司会をしている。役割を選び直してもらう
+          onSave({ role: null, binding: null });
+          set({ role: null, remote: null, error: m.code });
+        } else set({ error: m.code });
         break;
       default:
         break;
@@ -317,7 +315,6 @@ export function createPhoneSession({
     },
     retry() {
       stopped = false;
-      takeover = true;
       attempt = 0;
       set({ stopReason: null });
       rebuild({ now: true });

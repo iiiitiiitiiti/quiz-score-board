@@ -178,3 +178,11 @@ test('保存して読み直してもチーム・枠・履歴が残る。壊れ�
   assert.deepEqual(r.teams, s.teams);
   assert.deepEqual(act(act(r, 'history/undo'), 'history/undo').slots.map((x) => x.score), [1, 1, 1]);
 });
+
+test('AQL に切り替えたときチームが無ければ2つ用意する。あれば増やさない', () => {
+  let s = appReducer(initialState, { type: 'rule/set', payload: { id: 'aql', params: {} } });
+  assert.deepEqual(s.teams.map((t) => t.name), ['チームA', 'チームB']);
+  s = appReducer(s, { type: 'rule/set', payload: { id: 'free-score', params: {} } });
+  s = appReducer(s, { type: 'rule/set', payload: { id: 'aql', params: {} } });
+  assert.equal(s.teams.length, 2);
+});

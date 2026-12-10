@@ -14,6 +14,10 @@ import aotenjo from './aotenjo.js';
 import tenHits from './tenHits.js';
 import pointConvert from './pointConvert.js';
 import aql from './aql.js';
+import freeze10 from './freeze10.js';
+import swedish10 from './swedish10.js';
+import pointsAhead from './pointsAhead.js';
+import roundTrip from './roundTrip.js';
 import {
   PLAY_FIELDS,
   BASE_PLAY_VALUES,
@@ -28,8 +32,8 @@ import {
 export { PLAY_FIELDS, BASE_PLAY_VALUES, FINISH_NONE, FINISH_WON, FINISH_OUT, FINISH_VALUES, isActive, isResting };
 
 export const RULES = [
-  freeScore, freeCircle, plusMinus, updown, mnCross, tenByTen, pass, survival, zaa,
-  mnRest, aotenjo, tenHits, pointConvert, aql,
+  freeScore, freeCircle, plusMinus, updown, mnCross, tenByTen, freeze10, swedish10, pass, survival, zaa,
+  mnRest, aotenjo, tenHits, pointConvert, pointsAhead, roundTrip, aql,
 ];
 
 // 押したボタンの種類。through（スルー）と convert（換算）は問題の数を使うルールだけ

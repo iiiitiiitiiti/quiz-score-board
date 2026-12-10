@@ -53,7 +53,7 @@ export function parseQuestionsText(csvText) {
   // 列数が合わない行は、プラグインと同じく足りない列を空欄として読む
   const errors = result.errors.filter((e) => e.type !== 'FieldMismatch');
   if (errors.length > 0) {
-    const msg = errors[0]?.message ?? 'CSV の解析に失敗しました。';
+    const msg = errors[0]?.message ?? 'CSV を読み取れませんでした。';
     throw new Error(`CSV 解析エラー: ${msg}`);
   }
 
@@ -78,7 +78,7 @@ export function parseQuestionsText(csvText) {
   );
 
   if (valid.length === 0) {
-    throw new Error('CSV に有効な問題データが含まれていません。');
+    throw new Error('CSV に読み込める問題がありませんでした。');
   }
 
   return valid;
@@ -102,7 +102,7 @@ export function parseQuestionsCsv(file) {
     };
 
     reader.onerror = () => {
-      reject(new Error('ファイルの読み込みに失敗しました。'));
+      reject(new Error('ファイルを読み込めませんでした。'));
     };
 
     reader.readAsText(file, 'UTF-8');

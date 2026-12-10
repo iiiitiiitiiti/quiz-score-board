@@ -3,7 +3,7 @@ import { isActive, FINISH_OUT, FINISH_WON } from './helpers.js';
 export default {
   id: 'survival',
   name: 'アタック風サバイバル',
-  description: '○を押した人以外の全員が−1、✕は自分が−1。0点で失格し、最後の1人が勝ち抜けです。',
+  description: '○を取った人以外の全員が−1、✕は自分が−1。0点で失格し、最後の1人が勝ち抜けです。',
   labels: { correct: '○', wrong: '✕' },
   params: [{ key: 'life', label: '最初の持ち点', default: 20, min: 1 }],
   initialPlayer(params) {

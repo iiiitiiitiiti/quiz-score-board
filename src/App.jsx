@@ -16,7 +16,7 @@ import { getRule, playerView, poolKey } from './rules/index.js';
 import { copyScreenshot } from './lib/screenshot.js';
 import BuzzerPanel from './components/buzzer/BuzzerPanel.jsx';
 import BuzzerSwitchDialog from './components/buzzer/BuzzerSwitchDialog.jsx';
-import { startBuzzer, stopBuzzer, subscribeRuntime, getRuntime, setHostKey } from './buzzer/boardRuntime.js';
+import { startBuzzer, stopBuzzer, subscribeRuntime, getRuntime } from './buzzer/boardRuntime.js';
 import { loadBuzzerSettings, saveBuzzerSettings } from './buzzer/storage.js';
 import { randomId, orderRows } from './buzzer/logic.js';
 import { keyToBuzzAction } from './buzzer/keys.js';
@@ -45,11 +45,6 @@ function App({ store }) {
       return next;
     });
   }, []);
-
-  // 親機が司会の合言葉を確かめるときは、この画面の今の値を使う
-  useEffect(() => {
-    setHostKey(buzzer.hostKey);
-  }, [buzzer.hostKey]);
 
   // 入れている間だけ通信を動かす。部品はモジュールで1つなので、effect が2回走っても増えない
   useEffect(() => {
@@ -115,17 +110,7 @@ function App({ store }) {
     if (!window.confirm('部屋を作り直しますか？ QR コードが変わり、今つながっているスマホは全部外れます。')) return;
     stopBuzzer();
     dispatch({ type: 'buzz/reset' });
-    updateBuzzer({ roomId: randomId(22), hostKey: randomId(22) });
-  };
-
-  // 部屋はそのままで司会の合言葉だけ作り直す（ボードを映すと司会用の QR が見えてしまうため）
-  const handleRegenerateHostKey = () => {
-    if (!window.confirm('司会用の QR を作り直しますか？ 今の司会のスマホは外れます。')) return;
-    const hostKey = randomId(22);
-    // 親機が確かめる合言葉を、外す前に替えておく
-    setHostKey(hostKey);
-    updateBuzzer({ hostKey });
-    getRuntime().session?.kickHosts();
+    updateBuzzer({ roomId: randomId(22) });
   };
 
   const closeSwitch = useCallback(() => setSwitching(false), []);
@@ -296,7 +281,7 @@ function App({ store }) {
         </div>
 
         {buzzer.enabled && (
-          <BuzzerPanel runtime={runtime} roomId={buzzer.roomId} hostKey={buzzer.hostKey} onRegenerateHostKey={handleRegenerateHostKey} app={state} buzz={buzz} dispatch={dispatch} onRegenerate={handleRegenerate} />
+          <BuzzerPanel runtime={runtime} roomId={buzzer.roomId} app={state} buzz={buzz} dispatch={dispatch} onRegenerate={handleRegenerate} />
         )}
 
         <QuestionBar rule={state.rule} players={pool} questionNo={state.questionNo} dispatch={dispatch} />

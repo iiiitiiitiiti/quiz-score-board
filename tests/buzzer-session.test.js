@@ -12,16 +12,15 @@ import { splitMessage, createJoiner, msg } from '../src/buzzer/protocol.js';
 
 const ROOM = 'room1';
 
-function setup({ ruleId = 'free-circle', names = ['A', 'B', 'C'], maxPlayers, maxViewers, buzz, hostKey = 'HOSTKEY1234567890' } = {}) {
+function setup({ ruleId = 'free-circle', names = ['A', 'B', 'C'], maxPlayers, maxViewers, buzz } = {}) {
   const clock = createClock();
   const net = createNet(clock);
   let app = appReducer(initialState, { type: 'rule/set', payload: { id: ruleId, params: {} } });
   for (const n of names) app = appReducer(app, { type: 'player/add', payload: { name: n } });
   const store = createStore(rootReducer, { app, buzz: buzz ?? initialBuzz({ boardBoot: 'boot1' }) });
-  const keyRef = { current: hostKey };
-  const board = createBoardSession({ store, createTransport: net.createTransport, roomId: ROOM, clock, maxPlayers, maxViewers, getHostKey: () => keyRef.current });
+  const board = createBoardSession({ store, createTransport: net.createTransport, roomId: ROOM, clock, maxPlayers, maxViewers });
   const phones = [];
-  function phone({ clientId = `client${phones.length + 1}`, role = 'player', binding = null, key = null } = {}) {
+  function phone({ clientId = `client${phones.length + 1}`, role = 'player', binding = null } = {}) {
     const conns = [];
     const createTransport = (opts) => {
       const t = net.createTransport(opts);
@@ -34,7 +33,7 @@ function setup({ ruleId = 'free-circle', names = ['A', 'B', 'C'], maxPlayers, ma
       return t;
     };
     const saved = [];
-    const p = createPhoneSession({ createTransport, roomId: ROOM, clientId, role, binding, hostKey: key, clock, random: () => 0, onSave: (v) => saved.push(v) });
+    const p = createPhoneSession({ createTransport, roomId: ROOM, clientId, role, binding, clock, random: () => 0, onSave: (v) => saved.push(v) });
     p.conns = conns;
     p.saved = saved;
     p.start();
@@ -44,8 +43,8 @@ function setup({ ruleId = 'free-circle', names = ['A', 'B', 'C'], maxPlayers, ma
   const pid = (name) => store.getState().app.players.find((p) => p.name === name).id;
   const bind = (p, name) => p.select({ kind: 'player', playerId: pid(name) });
   const order = () => store.getState().buzz.order.map((o) => store.getState().app.players.find((p) => p.id === o.targetId).name);
-  const host = (opts = {}) => phone({ role: 'host', key: keyRef.current, ...opts });
-  return { clock, net, store, board, phone, host, keyRef, pid, bind, order, settle: (ms = 50) => clock.advance(ms) };
+  const host = (opts = {}) => phone({ role: 'host', ...opts });
+  return { clock, net, store, board, phone, host, pid, bind, order, settle: (ms = 50) => clock.advance(ms) };
 }
 
 const lastConn = (p) => p.conns.at(-1);
@@ -208,7 +207,7 @@ test('AQL: 空きのある枠に入る。空きが無ければ slotFull', () => 
   const t = setup({ ruleId: 'aql', names: [] });
   t.store.dispatch({ type: 'rule/set', payload: { id: 'aql', params: { members: 2 } } });
   t.store.dispatch({ type: 'team/add', payload: { name: 'T' } });
-  const teamId = t.store.getState().app.teams[0].id;
+  const teamId = t.store.getState().app.teams.find((x) => x.name === 'T').id;
   t.store.dispatch({ type: 'slot/add', payload: { teamId, name: 'x' } });
   const a = t.phone();
   const b = t.phone();
@@ -415,7 +414,7 @@ test('シグナリングがつなぎ直っても、子機はつながってい�
 
 // ---- 司会のリモコン ----
 
-test('司会は合言葉で入り、答える番を見て○✕・スルー・リセット・元に戻すを送れる', () => {
+test('司会は参加用の QR から選んで入り、答える番を見て○✕・スルー・リセット・元に戻すを送れる', () => {
   const t = setup();
   const a = t.phone();
   const b = t.phone();
@@ -512,36 +511,6 @@ test('誤答（次に押した人へ）のあと undo した直後の古い✕�
   assert.equal(t.store.getState().app.players.find((p) => p.name === 'A').wrong, 0);
 });
 
-test('合言葉が違う司会は断られ、つなぎ直さずに止まる', () => {
-  const t = setup();
-  const h = t.phone({ role: 'host', key: 'WRONGKEY1234567890' });
-  t.settle();
-  t.clock.advance(30000);
-  assert.equal(h.getState().link, 'stopped');
-  assert.equal(h.getState().stopReason, 'badKey');
-  assert.equal(h.conns.length, 1);
-  assert.equal(t.board.getInfo().clients.length, 0);
-});
-
-test('司会は1台だけ。2台目が来たら入れ替わり、前の司会は止まる。合言葉を変えたら外す', () => {
-  const t = setup();
-  const h1 = t.host({ clientId: 'host1' });
-  t.settle();
-  const h2 = t.host({ clientId: 'host2' });
-  t.settle(500);
-  assert.equal(h1.getState().stopReason, 'hostReplaced');
-  assert.equal(h2.getState().link, 'open');
-  assert.equal(t.board.getInfo().clients.filter((c) => c.role === 'host').length, 1);
-
-  t.keyRef.current = 'NEWKEY12345678901234';
-  t.board.kickHosts();
-  t.settle(500);
-  assert.equal(h2.getState().link, 'stopped');
-  h2.retry();
-  t.clock.advance(5000);
-  assert.equal(h2.getState().stopReason, 'badKey');
-});
-
 test('司会は押せず、名前の一覧も受け取らない。問題文は表示中のときだけ届く', () => {
   const t = setup();
   const h = t.host();
@@ -597,24 +566,6 @@ test('司会の二度押しは返事を待つあいだ送らず、取り消し�
   assert.equal(h.getState().remote.current.name, 'B');
 });
 
-test('入れ替えの知らせが届かず眠っていた前の司会は、つなぎ直しで今の司会を追い出さない', () => {
-  const t = setup();
-  const h1 = t.host({ clientId: 'host1' });
-  t.settle();
-  t.net.hold(lastConn(h1), 'ba');
-  const h2 = t.host({ clientId: 'host2' });
-  t.settle(500);
-  t.clock.advance(30000);
-  assert.equal(h2.getState().link, 'open');
-  assert.equal(h1.getState().link, 'stopped');
-  assert.equal(h1.getState().stopReason, 'hostReplaced');
-  // 「もう一度つなぐ」を押せば入れ替わる
-  h1.retry();
-  t.clock.advance(5000);
-  assert.equal(h1.getState().link, 'open');
-  assert.equal(h2.getState().stopReason, 'hostReplaced');
-});
-
 test('司会は押していない人にも全員の一覧から○✕を付けられる', () => {
   const t = setup();
   const h = t.host();
@@ -630,4 +581,31 @@ test('司会は押していない人にも全員の一覧から○✕を付け�
   assert.equal(h.command('correct'), true);
   t.settle();
   assert.equal(t.store.getState().app.players.find((p) => p.name === 'B').correct, 1);
+});
+
+test('司会は1台だけ。つながっている司会がいれば2台目は役割を選び直す。切れた司会の席は空く', () => {
+  const t = setup();
+  const h1 = t.host({ clientId: 'host1' });
+  t.settle();
+  const h2 = t.host({ clientId: 'host2' });
+  t.settle();
+  assert.equal(h1.getState().remote != null, true);
+  assert.equal(h2.getState().role, null);
+  assert.equal(h2.getState().error, 'hostTaken');
+  assert.equal(h2.getState().link, 'open');
+  assert.deepEqual(h2.saved.at(-1), { role: null, binding: null });
+  assert.equal(t.board.getInfo().clients.filter((c) => c.role === 'host').length, 1);
+  // 観戦にはなれる
+  h2.setRole('viewer');
+  t.settle();
+  assert.ok(h2.getState().watch);
+  // 司会のスマホが切れたら、別のスマホが司会になれる
+  h1.destroy();
+  t.net.cut(lastConn(h1));
+  t.settle(500);
+  h2.setRole('host');
+  t.settle();
+  assert.equal(h2.getState().role, 'host');
+  assert.ok(h2.getState().remote);
+  assert.equal(t.board.getInfo().clients.filter((c) => c.role === 'host').length, 1);
 });
