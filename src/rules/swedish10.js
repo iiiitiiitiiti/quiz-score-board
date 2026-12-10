@@ -1,4 +1,4 @@
-import { updatePlayer, finishWhere, outByWrong, FINISH_WON } from './helpers.js';
+import { updatePlayer, finishWhere, outByWrong, isActive, FINISH_WON } from './helpers.js';
 
 // ✕を出したときに付く✕の数。○が0個なら1つ、1〜2個なら2つ、3〜5個なら3つ、6個以上なら4つ
 export function swedishPenalty(correct) {
@@ -36,6 +36,8 @@ export default {
       wrong: p.wrong,
       correctMax: params.target,
       wrongMax: params.maxWrong,
+      // ○の数で人ごとに違うので、次に誤答したら付く✕の数をカードに出す。勝ち抜け・失格した人には出さない
+      sub: isActive(p) ? `誤答で ✕+${swedishPenalty(p.correct)}` : null,
       summary: `○ ${p.correct}  ✕ ${p.wrong}`,
     };
   },

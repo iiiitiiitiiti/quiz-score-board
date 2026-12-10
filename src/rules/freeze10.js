@@ -1,4 +1,4 @@
-import { updatePlayer, finishWhere, FINISH_WON } from './helpers.js';
+import { updatePlayer, finishWhere, isActive, FINISH_WON } from './helpers.js';
 
 // abc の 2R のルールの1つ。○10個で勝ち抜け。✕はそのたびに休みが増え、失格は無い
 export default {
@@ -25,6 +25,8 @@ export default {
       wrong: p.wrong,
       correctMax: params.target,
       wrongMax: null,
+      // ✕の数で人ごとに違うので、次に誤答したら休む問題の数をカードに出す。勝ち抜けた人には出さない
+      sub: isActive(p) ? `誤答で ${p.wrong + 1}問休み` : null,
       summary: `○ ${p.correct}  ✕ ${p.wrong}`,
     };
   },

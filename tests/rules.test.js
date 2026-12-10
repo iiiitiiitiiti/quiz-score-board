@@ -358,6 +358,18 @@ test('Freeze10: ✕のたびに休みが1問・2問と増え、失格は無い�
   assert.equal(get(w, 'A').finish, 'won');
 });
 
+test('Freeze10: カードに、今誤答したら休む問題の数を出す。勝ち抜けた人には出さない', () => {
+  const sub = (g, name) => playerView(g.rule, get(g, name), g.players).sub;
+  let g = setup('freeze10');
+  assert.equal(sub(g, 'A'), '誤答で 1問休み');
+  g = play(g, 'A:x');
+  assert.equal(sub(g, 'A'), '誤答で 2問休み');
+  g = play(g, 'B:o', 'B:o', 'A:x');
+  assert.equal(sub(g, 'A'), '誤答で 3問休み');
+  const w = play(setup('freeze10', ['A']), ...Array(10).fill('A:o'));
+  assert.equal(sub(w, 'A'), null);
+});
+
 test('Swedish10: ✕の数は○の数で決まる（0→1・1〜2→2・3〜5→3・6〜→4）。10個で失格', () => {
   let g = play(setup('swedish10'), 'A:x');
   assert.equal(get(g, 'A').wrong, 1);
@@ -370,6 +382,20 @@ test('Swedish10: ✕の数は○の数で決まる（0→1・1〜2→2・3〜5�
   assert.equal(get(g, 'A').finish, 'out');
   const w = play(setup('swedish10', ['B']), ...Array(10).fill('B:o'));
   assert.equal(get(w, 'B').finish, 'won');
+});
+
+test('Swedish10: カードに、今誤答したら付く✕の数を出す。勝ち抜け・失格した人には出さない', () => {
+  const sub = (g, name) => playerView(g.rule, get(g, name), g.players).sub;
+  let g = setup('swedish10');
+  assert.equal(sub(g, 'A'), '誤答で ✕+1');
+  g = play(g, 'A:o');
+  assert.equal(sub(g, 'A'), '誤答で ✕+2');
+  g = play(g, 'A:o', 'A:o');
+  assert.equal(sub(g, 'A'), '誤答で ✕+3');
+  g = play(g, 'A:o', 'A:o', 'A:o');
+  assert.equal(sub(g, 'A'), '誤答で ✕+4');
+  const w = play(setup('swedish10', ['B']), ...Array(10).fill('B:o'));
+  assert.equal(sub(w, 'B'), null);
 });
 
 test('3 points ahead: 3点差の線より上が枠以下なら勝ち抜け', () => {
