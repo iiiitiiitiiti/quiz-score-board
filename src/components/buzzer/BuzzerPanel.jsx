@@ -137,17 +137,18 @@ export default function BuzzerPanel({ runtime, roomId, app, buzz, dispatch, open
           type="button"
           onClick={onToggleOpen}
           aria-expanded={open}
-          className="flex-1 min-w-0 flex items-center gap-2 px-2 py-1 rounded-xl text-left hover:bg-panel-edge/40 transition-colors"
+          className="flex-1 basis-72 min-w-0 flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1 rounded-xl text-left hover:bg-panel-edge/40 transition-colors"
         >
+          {/* 狭い画面では、右のボタンを次の行へ送り、見出しの中も折り返す（文字がボタンの下に潜らないように） */}
           <ChevronDown size={16} className={`shrink-0 text-ink-dim transition-transform duration-300 ${open ? '' : '-rotate-90'}`} />
           <Smartphone size={16} className="shrink-0 text-lamp" />
           <span className="font-bold text-ink whitespace-nowrap">スマホ早押し</span>
           <span className="text-sm text-ink-dim whitespace-nowrap">押す人 {players.filter((c) => c.connected).length}台・観戦 {viewers.filter((c) => c.connected).length}台{hostOn ? '・司会あり' : ''}</span>
           {buzz.testing && <span className="px-2 py-1 rounded-full border border-lamp/40 bg-lamp/15 text-xs font-bold leading-none text-lamp whitespace-nowrap">接続テスト中</span>}
           {/* 開いているときは中に全文を出すので、見出しには閉じているときだけ出す */}
-          {statusText && !open && <span className="text-xs font-bold text-ng truncate">{statusText}</span>}
+          {statusText && !open && <span className="min-w-0 max-w-full text-xs font-bold text-ng truncate">{statusText}</span>}
         </button>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {!soundOk && (
             <button type="button" onClick={unlockAudio} className={`${SMALL_BUTTON} bg-lamp/15 text-lamp border border-lamp/40`}>
               <Volume2 size={15} />
