@@ -37,8 +37,8 @@
   - 純関数と通信のコード: `src/buzzer/`（logic・eligibility・keys・protocol と sessionBoard・sessionPhone・transportPeer）
   - ボードの部品: `src/components/buzzer/`
   - スマホの画面: `src/phone/`
-- `?join=部屋ID` のときは `main.jsx` がスマホの画面だけを読み込む
-- **○✕を付けられるかは `canJudge()`、スマホで押せるかは `canPress()` にまとめてある（`src/buzzer/eligibility.js`）。** カード・帯・キーボードは `canJudge` を使う。押せる条件を変えるときはここを直す。直したら `tests/buzzer-logic.test.js` の性質テストを通す
+- `?join=部屋ID` のときは `main.jsx` がスマホの画面だけを読み込む。`#host=合言葉` が付けば司会のリモコンになる（role `host`・1台だけ）。リモコンの操作 `cmd` は boardBoot・epoch・stamp・target が今と合うときだけ通す
+- **○✕を付けられるかは `canJudge()`、スマホで押せるかは `canPress()` にまとめてある（`src/buzzer/eligibility.js`）。** カード・キーボード・司会のリモコン（`sessionBoard.js` の `command`）は `canJudge` を使う。押せる条件を変えるときはここを直す。直したら `tests/buzzer-logic.test.js` の性質テストを通す
 - 早押しの状態（押した順・答える番・その問題で誤答した人）は `buzzReducer` がアプリの action の前後を見て進める。アプリの state には入れない。新しい action を足したら、押した順を消すか・誤答済みをどうするかを `src/buzzer/logic.js` の遷移と合わせる
 - 通信は transport・session・logic の3層。session は偽の transport と時計（`tests/fakeNet.js`）で node から試せる（`tests/buzzer-session.test.js`）。PeerJS に触るのは `transportPeer.js` だけ
 - 全員を中継（Cloudflare Realtime TURN）経由でつなぐ。入場券は `turn-worker/`（Cloudflare Pages の `qsb-turn`。鍵は Pages の secret）が配り、`src/buzzer/ice.js` が受け取る。取れなければ直接つなぐ。窓口を直したら `cd turn-worker && npx wrangler pages deploy --branch main`。判断は `docs/decisions/006_buzzer-relay-for-everyone.md`

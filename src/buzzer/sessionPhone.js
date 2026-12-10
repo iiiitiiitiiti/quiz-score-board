@@ -10,7 +10,7 @@ const ACK_WAIT_MS = 1500;
 const BACKOFF_MAX_MS = 10000;
 
 export function createPhoneSession({
-  createTransport, roomId, clientId, role = null, binding = null, clock, random = Math.random, onSave = () => {},
+  createTransport, roomId, clientId, role = null, binding = null, hostKey = null, clock, random = Math.random, onSave = () => {},
 }) {
   const boardPeerId = PEER_PREFIX + roomId;
   const boot = randomId(12); // 起動ごとの乱数。seq と組で押しの重複を見分ける
@@ -30,6 +30,9 @@ export function createPhoneSession({
   // 新しい接続の最初の表示は rev に関係なく受け取る（ボードが同じページで作り直すと rev が0から戻るため）
   let freshView = true;
   let freshWatch = true;
+  let freshRemote = true;
+  let staleHold = false; // stale の直後に届く remote 1件では、取り消しの知らせを消さない
+  let takeover = true; // 司会: ページを開いた直後と「もう一度つなぐ」のときだけ、今の司会と入れ替わる
   let started = false;
 
   let s = {
@@ -42,10 +45,11 @@ export function createPhoneSession({
     roster: null,
     view: null,
     watch: null,
+    remote: null, // 司会のリモコンの表示
     rtt: null,
     notice: null, // sent / stale / unconfirmed / replaced
     pressedAt: 0,
-    stopReason: null, // full / byHost / version
+    stopReason: null, // full / byHost / version / badKey / hostReplaced
     error: null, // 名前を足せなかったなどの理由
   };
 
@@ -83,6 +87,11 @@ export function createPhoneSession({
 
   function sendHello() {
     if (!s.role) return; // 押すか見るだけかを選ぶまでは名乗らない
+    if (s.role === 'host') {
+      send(msg('hello', { clientId, role: 'host', hostKey, takeover }));
+      takeover = false;
+      return;
+    }
     send(msg('hello', { clientId, role: s.role, binding: s.role === 'player' ? s.binding : null }));
   }
 
@@ -134,6 +143,16 @@ export function createPhoneSession({
         set({ watch: m });
         break;
       }
+      case 'remote': {
+        const old = s.remote;
+        if (!freshRemote && old && old.boardBoot === m.boardBoot && m.rev <= old.rev) return;
+        freshRemote = false;
+        const patch = { remote: m };
+        if (staleHold) staleHold = false;
+        else if (old && s.notice === 'stale' && (old.epoch !== m.epoch || old.stamp !== m.stamp)) patch.notice = null;
+        set(patch);
+        break;
+      }
       case 'ack':
         if (pending && pending.seq === m.seq && m.boot === boot) {
           pending = null;
@@ -142,6 +161,7 @@ export function createPhoneSession({
         break;
       case 'stale':
         if (m.boot === boot && pending?.seq === m.seq) pending = null;
+        if (s.role === 'host') staleHold = true;
         set({ notice: 'stale' });
         break;
       case 'pong':
@@ -153,7 +173,7 @@ export function createPhoneSession({
         set({ binding: null, notice: 'replaced' });
         break;
       case 'kicked':
-        stop(m.code === 'full' ? 'full' : 'byHost');
+        stop(['full', 'badKey', 'hostReplaced'].includes(m.code) ? m.code : 'byHost');
         break;
       case 'error':
         if (m.code === 'version') stop('version');
@@ -184,6 +204,7 @@ export function createPhoneSession({
       attempt = 0;
       freshView = true;
       freshWatch = true;
+      freshRemote = true;
       lastPongAt = clock.now();
       if (watchdog != null) clock.clearTimeout(watchdog);
       watchdog = null;
@@ -241,6 +262,27 @@ export function createPhoneSession({
       }, ACK_WAIT_MS);
       return true;
     },
+    // 司会のリモコンの操作。見ていた画面の印を一緒に送り、親機で今の状態と違えば捨ててもらう
+    command(op) {
+      const r = s.remote;
+      // 返事を待っているあいだは次を送らない（二度押しで2回目だけが取り消されるのを防ぐ）
+      if (s.link !== 'open' || !r || s.role !== 'host' || pending) return false;
+      seq++;
+      pending = { seq };
+      const target = r.current?.targetId ?? null;
+      send(msg('cmd', { op, seq, boot, boardBoot: r.boardBoot, epoch: r.epoch, stamp: r.stamp, target }));
+      set({ notice: 'sent' });
+      const mine = seq;
+      if (ackTimer != null) clock.clearTimeout(ackTimer);
+      ackTimer = clock.setTimeout(() => {
+        ackTimer = null;
+        if (pending?.seq === mine) {
+          pending = null;
+          set({ notice: 'unconfirmed' });
+        }
+      }, ACK_WAIT_MS);
+      return true;
+    },
     setRole(role) {
       onSave({ role, binding: role === 'player' ? s.binding : null });
       set({ role, error: null });
@@ -273,6 +315,7 @@ export function createPhoneSession({
     },
     retry() {
       stopped = false;
+      takeover = true;
       attempt = 0;
       set({ stopReason: null });
       rebuild({ now: true });

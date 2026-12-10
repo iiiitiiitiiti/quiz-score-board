@@ -6,6 +6,7 @@ import { initialState } from '../src/store/initialState.js';
 import { initialBuzz, restoreBuzz, serializeBuzz, orderRows } from '../src/buzzer/logic.js';
 import { canJudge, canPress } from '../src/buzzer/eligibility.js';
 import { keyToBuzzAction } from '../src/buzzer/keys.js';
+import { ordinal } from '../src/buzzer/actions.js';
 import { RULES, applyAnswer, poolKey, getRule } from '../src/rules/index.js';
 
 const setRule = (id, params = {}) => ({ type: 'rule/set', payload: { id, params } });
@@ -348,4 +349,9 @@ test('問題の数を使わないルールでも、○の redo で誤答済み�
   s = judge(s, 'B', 'correct');
   s = run(s, UNDO, UNDO, REDO, REDO);
   assert.deepEqual(s.buzz.wrongOut, []);
+});
+
+test('着順は 1st 2nd 3rd 4th … 11th 12th 13th 21st 22nd 111th と書く', () => {
+  const cases = { 1: '1st', 2: '2nd', 3: '3rd', 4: '4th', 10: '10th', 11: '11th', 12: '12th', 13: '13th', 21: '21st', 22: '22nd', 23: '23rd', 101: '101st', 111: '111th', 112: '112th' };
+  for (const [n, want] of Object.entries(cases)) assert.equal(ordinal(Number(n)), want);
 });

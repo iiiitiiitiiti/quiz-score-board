@@ -1,6 +1,11 @@
-import { useEffect, useState } from 'react';
-import { ChevronDown, ChevronUp, Copy, RefreshCw, UserX, Smartphone, Eye } from 'lucide-react';
-import { joinUrl } from '../../buzzer/boardRuntime.js';
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import { ChevronDown, Copy, RefreshCw, UserX, Smartphone, Eye, SkipForward, RotateCcw, Volume2, Gamepad2 } from 'lucide-react';
+import { joinUrl, hostUrl } from '../../buzzer/boardRuntime.js';
+import { getRule } from '../../rules/index.js';
+import { throughAction, canThrough } from '../../buzzer/actions.js';
+import { audioReady, subscribeAudio, unlockAudio } from '../../buzzer/sound.js';
+
+const SMALL_BUTTON = 'flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-panel-edge/60 hover:bg-panel-edge text-ink text-sm font-semibold transition-colors active:scale-95 disabled:cursor-not-allowed disabled:opacity-50';
 
 const STATUS_TEXT = {
   starting: '準備しています…',
@@ -14,7 +19,7 @@ const STATUS_TEXT = {
 
 const STAT_TEXT = { host: '中継なし（同じ回線で直結）', srflx: '中継なし（回線をまたいで直結）', relay: '中継', prflx: '中継なし（直結）' };
 
-function QrCode({ url }) {
+function QrCode({ url, alt = '参加用の QR コード' }) {
   const [src, setSrc] = useState(null);
   useEffect(() => {
     let alive = true;
@@ -25,7 +30,7 @@ function QrCode({ url }) {
     return () => { alive = false; };
   }, [url]);
   if (src === '') return <p className="w-40 h-40 flex items-center justify-center text-xs text-ink-dim text-center">QR コードを出せません。下のリンクを送ってください</p>;
-  return src ? <img src={src} alt="参加用の QR コード" width={160} height={160} className="w-40 h-40 rounded-lg border border-panel-edge" /> : <div className="w-40 h-40" />;
+  return src ? <img src={src} alt={alt} width={160} height={160} className="w-40 h-40 rounded-lg border border-panel-edge" /> : <div className="w-40 h-40" />;
 }
 
 function ClientRow({ client, testing, session, onKick }) {
@@ -54,7 +59,7 @@ function ClientRow({ client, testing, session, onKick }) {
   const state = !client.connected ? '切れた' : client.alive ? 'つながっている' : '返事がない';
   return (
     <li className={`flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border px-3 py-1.5 transition-colors ${flashing ? 'bg-lamp/25 border-lamp' : 'border-panel-edge'}`}>
-      {client.role === 'viewer' ? <Eye size={14} className="text-ink-dim" /> : <Smartphone size={14} className="text-ink-dim" />}
+      {client.role === 'viewer' ? <Eye size={14} className="text-ink-dim" /> : client.role === 'host' ? <Gamepad2 size={14} className="text-lamp" /> : <Smartphone size={14} className="text-ink-dim" />}
       <span className={`flex-1 min-w-24 font-semibold ${client.name ? 'text-ink' : 'text-ink-dim'}`}>{client.name || '名前を選んでいません'}</span>
       <span className={`text-xs font-bold ${client.connected && client.alive ? 'text-ok' : 'text-ng'}`}>{state}</span>
       <span className="w-16 text-right text-xs text-ink-dim tabular-nums">{client.rtt != null ? `${client.rtt}ms` : '−'}</span>
@@ -74,15 +79,22 @@ function ClientRow({ client, testing, session, onKick }) {
   );
 }
 
-// スマホ早押しのパネル: 参加用の QR・つながったスマホの一覧・設定
-export default function BuzzerPanel({ runtime, roomId, buzz, dispatch, onRegenerate }) {
+// スマホ早押しのパネル: 見出しの行に操作（音・スルー・リセット）、開くと参加用の QR・つながったスマホの一覧・設定
+export default function BuzzerPanel({ runtime, roomId, hostKey, onRegenerateHostKey, app, buzz, dispatch, onRegenerate }) {
+  const [showHost, setShowHost] = useState(false);
+  const [hostCopied, setHostCopied] = useState(false);
   const [open, setOpen] = useState(true);
+  const soundOk = useSyncExternalStore(subscribeAudio, audioReady);
+  // 問題の数を使うルールのスルーは QuestionBar にある。ここには使わないルールのときだけ出す
+  const showThrough = !getRule(app.rule.id).usesQuestions;
   const [copied, setCopied] = useState(false);
   const url = joinUrl(roomId);
   const info = runtime.session?.getInfo();
   const clients = info?.clients ?? [];
   const players = clients.filter((c) => c.role === 'player');
   const viewers = clients.filter((c) => c.role === 'viewer');
+  const hostOn = clients.some((c) => c.role === 'host' && c.connected);
+  const hostLink = hostUrl(roomId, hostKey);
   const sessionKey = info?.status && info.status !== 'ready' ? info.status : null;
   const statusKey = runtime.error
     ?? (runtime.status === 'starting' ? 'starting' : sessionKey)
@@ -99,26 +111,59 @@ export default function BuzzerPanel({ runtime, roomId, buzz, dispatch, onRegener
     }
   };
 
+  const copyHost = async () => {
+    try {
+      await navigator.clipboard.writeText(hostLink);
+      setHostCopied(true);
+      setTimeout(() => setHostCopied(false), 1500);
+    } catch {
+      setHostCopied(false);
+    }
+  };
+
   const kick = (client) => {
     if (window.confirm(`「${client.name || '名前を選んでいないスマホ'}」を外しますか？`)) runtime.session?.kick(client.clientId);
   };
 
   return (
     <section data-share-hide aria-label="スマホ早押し" className="mb-4 bg-panel rounded-2xl border border-panel-edge">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-        className="w-full flex items-center gap-2 px-4 py-2 text-left"
-      >
-        <Smartphone size={16} className="text-lamp" />
-        <span className="font-bold text-ink">スマホ早押し</span>
-        <span className="text-sm text-ink-dim">押す人 {players.filter((c) => c.connected).length}台・見るだけ {viewers.filter((c) => c.connected).length}台</span>
-        {statusText && <span className="text-xs font-bold text-ng truncate">{statusText}</span>}
-        <span className="ml-auto text-ink-dim">{open ? <ChevronUp size={16} /> : <ChevronDown size={16} />}</span>
-      </button>
+      <div className="flex flex-wrap items-center gap-2 px-2 py-1.5">
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          className="flex-1 min-w-0 flex items-center gap-2 px-2 py-1 rounded-xl text-left hover:bg-panel-edge/40 transition-colors"
+        >
+          <ChevronDown size={16} className={`shrink-0 text-ink-dim transition-transform duration-300 ${open ? '' : '-rotate-90'}`} />
+          <Smartphone size={16} className="shrink-0 text-lamp" />
+          <span className="font-bold text-ink whitespace-nowrap">スマホ早押し</span>
+          <span className="text-sm text-ink-dim whitespace-nowrap">押す人 {players.filter((c) => c.connected).length}台・見るだけ {viewers.filter((c) => c.connected).length}台{hostOn ? '・司会あり' : ''}</span>
+          {buzz.testing && <span className="px-2 py-0.5 rounded-full border border-lamp/40 bg-lamp/15 text-xs font-bold text-lamp whitespace-nowrap">接続テスト中</span>}
+          {statusText && <span className="text-xs font-bold text-ng truncate">{statusText}</span>}
+        </button>
+        <div className="flex items-center gap-2">
+          {!soundOk && (
+            <button type="button" onClick={unlockAudio} className={`${SMALL_BUTTON} bg-lamp/15 text-lamp border border-lamp/40`}>
+              <Volume2 size={15} />
+              音を有効にする
+            </button>
+          )}
+          {showThrough && (
+            <button type="button" onClick={() => dispatch(throughAction(app))} disabled={!canThrough(app)} className={SMALL_BUTTON} aria-label="スルー（S キー）">
+              <SkipForward size={15} />
+              スルー
+            </button>
+          )}
+          <button type="button" onClick={() => dispatch({ type: 'buzz/reset' })} className={SMALL_BUTTON} aria-label="押した順をリセット（R キー）">
+            <RotateCcw size={15} />
+            リセット
+          </button>
+        </div>
+      </div>
 
-      {open && (
+      {/* 開け閉めは高さをなめらかに変える（中身は描いたまま、閉じている間は操作できないようにする） */}
+      <div className={`grid transition-[grid-template-rows] duration-300 ease-out ${open ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}>
+        <div className="overflow-hidden min-h-0" inert={!open}>
         <div className="px-4 pb-4 flex flex-wrap gap-6">
           <div className="flex flex-col items-center gap-2">
             <QrCode url={url} />
@@ -128,6 +173,24 @@ export default function BuzzerPanel({ runtime, roomId, buzz, dispatch, onRegener
                 {copied ? 'コピーしました' : '参加用のリンクをコピー'}
               </button>
             </div>
+            {/* 司会用の QR は参加者に見えないよう、押したときだけ出す */}
+            <button type="button" onClick={() => setShowHost((v) => !v)} aria-expanded={showHost} className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-semibold text-lamp hover:bg-lamp/15">
+              <Gamepad2 size={12} />
+              {showHost ? '司会用の QR を隠す' : '司会用の QR を出す'}
+            </button>
+            {showHost && (
+              <div className="flex flex-col items-center gap-1 rounded-xl border border-lamp/40 bg-lamp/5 p-2">
+                <QrCode url={hostLink} alt="司会用の QR コード" />
+                <button type="button" onClick={copyHost} className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-semibold bg-panel-edge/60 hover:bg-panel-edge text-ink">
+                  <Copy size={12} />
+                  {hostCopied ? 'コピーしました' : '司会用のリンクをコピー'}
+                </button>
+                <button type="button" onClick={onRegenerateHostKey} className="flex items-center gap-1 text-xs text-ink-dim hover:text-ng">
+                  <RefreshCw size={12} />
+                  司会用の QR を作り直す
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="flex-1 min-w-64 flex flex-col gap-3">
@@ -160,7 +223,7 @@ export default function BuzzerPanel({ runtime, roomId, buzz, dispatch, onRegener
             </label>
 
             {clients.length === 0 ? (
-              <p className="text-sm text-ink-dim">QR コードをスマホで読むと、ここに並びます。ボードと全員のスマホを同じ Wi-Fi につないでください。</p>
+              <p className="text-sm text-ink-dim">QR コードをスマホで読むと、ここに並びます。</p>
             ) : (
               <ul className="flex flex-col gap-1.5">
                 {clients.map((c) => (
@@ -179,9 +242,11 @@ export default function BuzzerPanel({ runtime, roomId, buzz, dispatch, onRegener
                 部屋を作り直す（QR が変わり、全部のスマホが外れます）
               </button>
             </div>
+            <p className="text-xs text-ink-dim">キー: O ○ ／ X ✕ ／ S スルー ／ R 押した順をリセット</p>
           </div>
         </div>
-      )}
+        </div>
+      </div>
     </section>
   );
 }

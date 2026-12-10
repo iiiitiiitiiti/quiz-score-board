@@ -23,3 +23,46 @@ body {
 #root {
   min-height: 100vh;
 }
+
+/* スマホの早押しボタン: 縁（下の影）のある丸いボタン。押している間は沈む */
+.buzz-button {
+  --face: var(--color-panel-edge);
+  --rim: #94a3b8;
+  --text: var(--color-ink-dim);
+  color: var(--text);
+  background: radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--face) 80%, white) 0%, var(--face) 62%);
+  box-shadow:
+    0 14px 0 0 var(--rim),
+    0 22px 30px -6px rgb(0 0 0 / 0.35),
+    inset 0 -10px 18px rgb(0 0 0 / 0.12);
+  transform: translateY(0);
+  transition: transform 60ms ease-out, box-shadow 60ms ease-out;
+  margin-bottom: 14px;
+}
+.buzz-button.is-held {
+  transform: translateY(12px);
+  box-shadow:
+    0 2px 0 0 var(--rim),
+    0 6px 10px -4px rgb(0 0 0 / 0.35),
+    inset 0 -6px 12px rgb(0 0 0 / 0.18);
+}
+.buzz-button.tone-ready {
+  --face: #ef4444;
+  --rim: #b91c1c;
+  --text: #ffffff;
+}
+.buzz-button.tone-first {
+  --face: var(--color-ok);
+  --rim: #047857;
+  --text: #ffffff;
+}
+.buzz-button.tone-ranked {
+  --face: var(--color-lamp);
+  --rim: #b45309;
+  --text: #ffffff;
+}
+.buzz-button.tone-flash {
+  --face: #fde68a;
+  --rim: #b45309;
+  --text: var(--color-ink);
+}

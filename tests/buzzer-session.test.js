@@ -12,15 +12,16 @@ import { splitMessage, createJoiner, msg } from '../src/buzzer/protocol.js';
 
 const ROOM = 'room1';
 
-function setup({ ruleId = 'free-circle', names = ['A', 'B', 'C'], maxPlayers, maxViewers, buzz } = {}) {
+function setup({ ruleId = 'free-circle', names = ['A', 'B', 'C'], maxPlayers, maxViewers, buzz, hostKey = 'HOSTKEY1234567890' } = {}) {
   const clock = createClock();
   const net = createNet(clock);
   let app = appReducer(initialState, { type: 'rule/set', payload: { id: ruleId, params: {} } });
   for (const n of names) app = appReducer(app, { type: 'player/add', payload: { name: n } });
   const store = createStore(rootReducer, { app, buzz: buzz ?? initialBuzz({ boardBoot: 'boot1' }) });
-  const board = createBoardSession({ store, createTransport: net.createTransport, roomId: ROOM, clock, maxPlayers, maxViewers });
+  const keyRef = { current: hostKey };
+  const board = createBoardSession({ store, createTransport: net.createTransport, roomId: ROOM, clock, maxPlayers, maxViewers, getHostKey: () => keyRef.current });
   const phones = [];
-  function phone({ clientId = `client${phones.length + 1}`, role = 'player', binding = null } = {}) {
+  function phone({ clientId = `client${phones.length + 1}`, role = 'player', binding = null, key = null } = {}) {
     const conns = [];
     const createTransport = (opts) => {
       const t = net.createTransport(opts);
@@ -33,7 +34,7 @@ function setup({ ruleId = 'free-circle', names = ['A', 'B', 'C'], maxPlayers, ma
       return t;
     };
     const saved = [];
-    const p = createPhoneSession({ createTransport, roomId: ROOM, clientId, role, binding, clock, random: () => 0, onSave: (v) => saved.push(v) });
+    const p = createPhoneSession({ createTransport, roomId: ROOM, clientId, role, binding, hostKey: key, clock, random: () => 0, onSave: (v) => saved.push(v) });
     p.conns = conns;
     p.saved = saved;
     p.start();
@@ -43,7 +44,8 @@ function setup({ ruleId = 'free-circle', names = ['A', 'B', 'C'], maxPlayers, ma
   const pid = (name) => store.getState().app.players.find((p) => p.name === name).id;
   const bind = (p, name) => p.select({ kind: 'player', playerId: pid(name) });
   const order = () => store.getState().buzz.order.map((o) => store.getState().app.players.find((p) => p.id === o.targetId).name);
-  return { clock, net, store, board, phone, pid, bind, order, settle: (ms = 50) => clock.advance(ms) };
+  const host = (opts = {}) => phone({ role: 'host', key: keyRef.current, ...opts });
+  return { clock, net, store, board, phone, host, keyRef, pid, bind, order, settle: (ms = 50) => clock.advance(ms) };
 }
 
 const lastConn = (p) => p.conns.at(-1);
@@ -409,4 +411,206 @@ test('シグナリングがつなぎ直っても、子機はつながってい�
   const n0 = pings();
   t.clock.advance(2000);
   assert.equal(pings() - n0, 1);
+});
+
+// ---- 司会のリモコン ----
+
+test('司会は合言葉で入り、答える番を見て○✕・スルー・リセット・元に戻すを送れる', () => {
+  const t = setup();
+  const a = t.phone();
+  const b = t.phone();
+  const h = t.host({ clientId: 'host1' });
+  t.settle();
+  t.bind(a, 'A');
+  t.bind(b, 'B');
+  t.settle();
+  assert.equal(h.getState().link, 'open');
+  assert.equal(h.getState().remote.current, null);
+  assert.equal(t.board.getInfo().clients[0].role, 'host');
+  assert.equal(t.board.getInfo().clients[0].name, '司会');
+
+  a.press();
+  t.clock.advance(1);
+  b.press();
+  t.settle();
+  const r = h.getState().remote;
+  assert.equal(r.current.name, 'A');
+  assert.equal(r.canJudge, true);
+  assert.deepEqual(r.order.map((o) => o.name), ['A', 'B']);
+
+  h.command('wrong');
+  t.settle();
+  assert.equal(h.getState().remote.current.name, 'B');
+  h.command('correct');
+  t.settle();
+  assert.equal(t.store.getState().app.players.find((p) => p.name === 'B').correct, 1);
+  assert.deepEqual(t.order(), []);
+
+  h.command('undo');
+  t.settle();
+  assert.equal(t.store.getState().app.players.find((p) => p.name === 'B').correct, 0);
+  h.command('redo');
+  t.settle();
+  assert.equal(t.store.getState().app.players.find((p) => p.name === 'B').correct, 1);
+
+  a.press();
+  t.settle();
+  h.command('reset');
+  t.settle();
+  assert.deepEqual(t.order(), []);
+  assert.equal(h.getState().notice, null);
+});
+
+test('司会の○の二度押しは次の人に効かない（遅れて届いた操作は捨てて今の表示を返す）', () => {
+  const t = setup();
+  const a = t.phone();
+  const h = t.host();
+  t.settle();
+  t.bind(a, 'A');
+  t.settle();
+  a.press();
+  t.settle();
+  h.command('correct');
+  h.command('correct'); // 表示が届く前にもう一度
+  t.settle();
+  assert.equal(t.store.getState().app.players.find((p) => p.name === 'A').correct, 1);
+  // 次の問題でまた A が答える番になっても、古い画面からの○は効かない
+  a.press();
+  t.settle();
+  assert.equal(h.getState().remote.current.name, 'A');
+  t.net.hold(lastConn(h), 'ab');
+  h.command('correct');
+  t.store.dispatch({ type: 'answer/record', payload: { playerId: t.pid('A'), result: 'correct' } });
+  a.press();
+  t.settle();
+  t.net.release(lastConn(h), 'ab');
+  t.settle();
+  assert.equal(t.store.getState().app.players.find((p) => p.name === 'A').correct, 2);
+  assert.equal(h.getState().notice, 'stale');
+});
+
+test('誤答（次に押した人へ）のあと undo した直後の古い✕は効かない', () => {
+  const t = setup();
+  const a = t.phone();
+  const h = t.host();
+  t.settle();
+  t.bind(a, 'A');
+  t.settle();
+  a.press();
+  t.settle();
+  t.net.hold(lastConn(h), 'ab');
+  h.command('wrong');
+  // ボードで✕ → 元に戻す → A が押し直す（epoch は変わらない）
+  t.store.dispatch({ type: 'answer/record', payload: { playerId: t.pid('A'), result: 'wrong' } });
+  t.store.dispatch({ type: 'history/undo' });
+  t.store.dispatch({ type: 'history/redo' });
+  t.store.dispatch({ type: 'history/undo' });
+  a.press();
+  t.settle();
+  t.net.release(lastConn(h), 'ab');
+  t.settle();
+  assert.equal(t.store.getState().app.players.find((p) => p.name === 'A').wrong, 0);
+});
+
+test('合言葉が違う司会は断られ、つなぎ直さずに止まる', () => {
+  const t = setup();
+  const h = t.phone({ role: 'host', key: 'WRONGKEY1234567890' });
+  t.settle();
+  t.clock.advance(30000);
+  assert.equal(h.getState().link, 'stopped');
+  assert.equal(h.getState().stopReason, 'badKey');
+  assert.equal(h.conns.length, 1);
+  assert.equal(t.board.getInfo().clients.length, 0);
+});
+
+test('司会は1台だけ。2台目が来たら入れ替わり、前の司会は止まる。合言葉を変えたら外す', () => {
+  const t = setup();
+  const h1 = t.host({ clientId: 'host1' });
+  t.settle();
+  const h2 = t.host({ clientId: 'host2' });
+  t.settle(500);
+  assert.equal(h1.getState().stopReason, 'hostReplaced');
+  assert.equal(h2.getState().link, 'open');
+  assert.equal(t.board.getInfo().clients.filter((c) => c.role === 'host').length, 1);
+
+  t.keyRef.current = 'NEWKEY12345678901234';
+  t.board.kickHosts();
+  t.settle(500);
+  assert.equal(h2.getState().link, 'stopped');
+  h2.retry();
+  t.clock.advance(5000);
+  assert.equal(h2.getState().stopReason, 'badKey');
+});
+
+test('司会は押せず、名前の一覧も受け取らない。問題文は表示中のときだけ届く', () => {
+  const t = setup();
+  const h = t.host();
+  t.settle();
+  assert.equal(h.press(), false);
+  assert.equal(h.getState().roster, null);
+  assert.equal(h.getState().view, null);
+  assert.equal(h.getState().remote.question, null);
+  t.store.dispatch({ type: 'questions/import', payload: { questions: [{ no: '1', question: 'Q1', answer: 'A1', note: '' }] } });
+  t.settle();
+  const q = t.store.getState().app.currentIndex >= 0 ? 'Q1' : null;
+  assert.equal(h.getState().remote.question?.question ?? null, q);
+});
+
+test('誰も押していない画面からのスルー・リセットは、届く直前の押しを消さない', () => {
+  const t = setup({ ruleId: 'free-circle' });
+  const a = t.phone();
+  const h = t.host();
+  t.settle();
+  t.bind(a, 'A');
+  t.settle();
+  const qBefore = t.store.getState().app.questionNo;
+  t.net.hold(lastConn(h), 'ab');
+  h.command('reset');
+  a.press();
+  t.settle();
+  t.net.release(lastConn(h), 'ab');
+  t.settle();
+  assert.deepEqual(t.order(), ['A']);
+  assert.equal(t.store.getState().app.questionNo, qBefore);
+  assert.equal(h.getState().notice, 'stale');
+});
+
+test('司会の二度押しは返事を待つあいだ送らず、取り消しの知らせも出ない', () => {
+  const t = setup({ buzz: { ...initialBuzz({ boardBoot: 'boot1' }), mode: 'endless' } });
+  const a = t.phone();
+  const b = t.phone();
+  const h = t.host();
+  t.settle();
+  t.bind(a, 'A');
+  t.bind(b, 'B');
+  t.settle();
+  a.press();
+  t.clock.advance(1);
+  b.press();
+  t.settle();
+  assert.equal(h.command('wrong'), true);
+  assert.equal(h.command('wrong'), false);
+  t.settle();
+  assert.equal(t.store.getState().app.players.find((p) => p.name === 'A').wrong, 1);
+  assert.equal(t.store.getState().app.players.find((p) => p.name === 'B').wrong, 0);
+  assert.equal(h.getState().notice, null);
+  assert.equal(h.getState().remote.current.name, 'B');
+});
+
+test('入れ替えの知らせが届かず眠っていた前の司会は、つなぎ直しで今の司会を追い出さない', () => {
+  const t = setup();
+  const h1 = t.host({ clientId: 'host1' });
+  t.settle();
+  t.net.hold(lastConn(h1), 'ba');
+  const h2 = t.host({ clientId: 'host2' });
+  t.settle(500);
+  t.clock.advance(30000);
+  assert.equal(h2.getState().link, 'open');
+  assert.equal(h1.getState().link, 'stopped');
+  assert.equal(h1.getState().stopReason, 'hostReplaced');
+  // 「もう一度つなぐ」を押せば入れ替わる
+  h1.retry();
+  t.clock.advance(5000);
+  assert.equal(h1.getState().link, 'open');
+  assert.equal(h2.getState().stopReason, 'hostReplaced');
 });

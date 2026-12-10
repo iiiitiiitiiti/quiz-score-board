@@ -1,5 +1,12 @@
-// 帯・キーボード・子機の画面で共通に使う小さな道具
+// ボード・キーボード・子機・リモコンで共通に使う小さな道具
 import { getRule, isOver, isDecided, hasNoSlots, poolKey } from '../rules/index.js';
+
+// 着順の表記: 1st 2nd 3rd 4th … 11th 12th 13th … 21st
+export function ordinal(n) {
+  const mod100 = n % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${n}th`;
+  return `${n}${{ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] ?? 'th'}`;
+}
 
 export function formatGap(ms) {
   return `+${(ms / 1000).toFixed(3)}秒`;

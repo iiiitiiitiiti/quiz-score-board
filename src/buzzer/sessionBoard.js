@@ -2,10 +2,11 @@
 // transport と時計は引数で受ける。node の試験では偽物を渡す
 import { getRule, poolKey, playerView, comparePlayers, questionLimit, isOver } from '../rules/index.js';
 import { teamResults } from '../rules/aql.js';
-import { canPress, reasonText, findTarget } from './eligibility.js';
+import { canPress, canJudge, reasonText, findTarget } from './eligibility.js';
 import { orderRows } from './logic.js';
+import { throughAction, canThrough } from './actions.js';
 import {
-  msg, checkFromPhone, cleanName, splitMessage, PEER_PREFIX, MAX_PLAYERS, MAX_VIEWERS,
+  msg, checkFromPhone, cleanName, splitMessage, PEER_PREFIX, MAX_PLAYERS, MAX_VIEWERS, MAX_HOSTS,
 } from './protocol.js';
 
 export const realClock = {
@@ -33,6 +34,8 @@ export function scoreText(app, target) {
 
 export function createBoardSession({
   store, createTransport, roomId, clock = realClock, maxPlayers = MAX_PLAYERS, maxViewers = MAX_VIEWERS,
+  // 司会の合言葉は部屋と別に変えられるので、確かめるたびに読む
+  getHostKey = () => null,
 }) {
   const peerId = PEER_PREFIX + roomId;
   const conns = new Map(); // connId -> { clientId }
@@ -49,6 +52,13 @@ export function createBoardSession({
   let rev = 0;
   let partId = 0;
   let lastEpochKey = null;
+  // 履歴が動く（○✕・元に戻す・やり直し・リセット）たびに増やす。司会の操作の見張りに使う
+  // historyIndex だけだと ✕→元に戻す→やり直し→元に戻す で同じ値に戻ってしまう
+  let stamp = 0;
+  // 入れ替えで外した司会。つなぎ直し（takeover なし）で今の司会を追い出さないよう覚えておく
+  const replacedHosts = new Set();
+  let lastHistory = null;
+  let lastHistoryIndex = null;
   let info = null;
 
   const state = () => store.getState();
@@ -92,6 +102,7 @@ export function createBoardSession({
 
   function displayName(c) {
     if (c.role === 'viewer') return '見るだけ';
+    if (c.role === 'host') return '司会';
     const targetId = resolveBinding(c.binding);
     if (!targetId) return '';
     if (c.binding.kind === 'member') {
@@ -166,8 +177,41 @@ export function createBoardSession({
     });
   }
 
+  // 司会のリモコンに送る表示。cmd の見張りに使う印（boardBoot・epoch・stamp・current）も載せる
+  function buildRemote() {
+    const { app, buzz } = state();
+    const def = getRule(app.rule.id);
+    const rows = orderRows(buzz, app);
+    const current = rows.find((r) => r.current) ?? null;
+    const q = app.currentIndex >= 0 ? app.questions[app.currentIndex] : null;
+    return msg('remote', {
+      boardBoot: buzz.boardBoot,
+      epoch: buzz.epoch,
+      stamp,
+      testing: buzz.testing,
+      labels: { correct: def.labels.correct, wrong: def.labels.wrong },
+      current: current ? { targetId: current.targetId, n: current.n, name: current.name } : null,
+      canJudge: current != null && canJudge(app, current.targetId) == null,
+      canThrough: canThrough(app),
+      canUndo: app.historyIndex >= 0,
+      canRedo: app.historyIndex < app.history.length - 1,
+      order: rows.map(({ n, name, gapMs, current: cur }) => ({ n, name, gapMs, current: cur })),
+      questionNo: def.usesQuestions ? app.questionNo + 1 : null,
+      question: q ? { no: q.no, question: q.question, answer: q.answer, note: q.note } : null,
+    });
+  }
+
   function flushClient(c) {
     if (c.connId == null) return;
+    if (c.role === 'host') {
+      const r = buildRemote();
+      const text = JSON.stringify(r);
+      if (text !== c.lastView) {
+        c.lastView = text;
+        send(c.connId, { ...r, rev: ++rev });
+      }
+      return;
+    }
     if (c.role === 'viewer') {
       const w = buildWatch();
       const text = JSON.stringify(w);
@@ -206,7 +250,12 @@ export function createBoardSession({
   // 問題が切り替わったら（epoch が変わったら）すぐ、それ以外はまとめて送る
   function onStore() {
     if (stopped) return;
-    const { buzz } = state();
+    const { app, buzz } = state();
+    if (app.history !== lastHistory || app.historyIndex !== lastHistoryIndex) {
+      lastHistory = app.history;
+      lastHistoryIndex = app.historyIndex;
+      stamp++;
+    }
     const key = `${buzz.boardBoot}:${buzz.epoch}`;
     if (key !== lastEpochKey) {
       lastEpochKey = key;
@@ -223,8 +272,36 @@ export function createBoardSession({
   // ---- 受け取る ----
   function onHello(connId, conn, m) {
     const now = clock.now();
+    if (m.role === 'host') {
+      // 合言葉が違えば断って切る（子機はつなぎ直さずに止まる）
+      const key = getHostKey();
+      if (!key || m.hostKey !== key) {
+        send(connId, msg('kicked', { code: 'badKey' }));
+        closeLater(connId);
+        return;
+      }
+      // 外された司会がスリープから戻って自動でつなぎ直しても、今の司会は追い出さない
+      // QR を読み直す・「もう一度つなぐ」を押したとき（takeover）だけ入れ替える
+      if (replacedHosts.has(m.clientId) && !m.takeover) {
+        send(connId, msg('kicked', { code: 'hostReplaced' }));
+        closeLater(connId);
+        return;
+      }
+      replacedHosts.delete(m.clientId);
+      // 司会は1台だけ。後から来た方に入れ替える
+      for (const x of [...clients.values()]) {
+        if (x.role !== 'host' || x.clientId === m.clientId) continue;
+        replacedHosts.add(x.clientId);
+        if (x.connId != null) {
+          send(x.connId, msg('kicked', { code: 'hostReplaced' }));
+          conns.delete(x.connId);
+          closeLater(x.connId);
+        }
+        clients.delete(x.clientId);
+      }
+    }
     let c = clients.get(m.clientId);
-    const limit = m.role === 'viewer' ? maxViewers : maxPlayers;
+    const limit = m.role === 'viewer' ? maxViewers : m.role === 'host' ? MAX_HOSTS : maxPlayers;
     const others = [...clients.values()].filter((x) => x.clientId !== m.clientId && x.role === m.role && x.connId != null).length;
     if ((!c || c.connId == null || c.role !== m.role) && others >= limit) {
       send(connId, msg('kicked', { code: 'full' }));
@@ -357,6 +434,44 @@ export function createBoardSession({
     flushClient(c);
   }
 
+  // 司会のリモコンの操作。見ていた画面と今の状態が違えば捨てる（二度押しや遅れて届いた操作が次の人・次の問題に効かないように）
+  function command(c, m) {
+    const seen = c.seen.get(m.boot) ?? -1;
+    if (m.seq <= seen) {
+      send(c.connId, msg('ack', { seq: m.seq, boot: m.boot }));
+      return;
+    }
+    c.seen.set(m.boot, m.seq);
+    if (c.seen.size > 8) c.seen.delete(c.seen.keys().next().value);
+
+    const { app, buzz } = state();
+    const judging = m.op === 'correct' || m.op === 'wrong';
+    // 答える番もどの操作でも見る（誰も押していない画面のスルーが、届く直前の押しを消さないように）
+    const same = m.boardBoot === buzz.boardBoot && m.epoch === buzz.epoch && m.stamp === stamp
+      && (m.target ?? null) === (buzz.current ?? null) && (!judging || m.target != null);
+    if (!same) {
+      send(c.connId, msg('stale', { seq: m.seq, boot: m.boot }));
+      c.lastView = null;
+      flushClient(c);
+      return;
+    }
+    send(c.connId, msg('ack', { seq: m.seq, boot: m.boot }));
+    if (judging) {
+      if (canJudge(app, m.target) == null) store.dispatch({ type: 'answer/record', payload: { playerId: m.target, result: m.op } });
+    } else if (m.op === 'through') {
+      if (canThrough(app)) store.dispatch(throughAction(app));
+    } else if (m.op === 'reset') {
+      store.dispatch({ type: 'buzz/reset' });
+    } else if (m.op === 'undo') {
+      if (app.historyIndex >= 0) store.dispatch({ type: 'history/undo' });
+    } else if (m.op === 'redo') {
+      if (app.historyIndex < app.history.length - 1) store.dispatch({ type: 'history/redo' });
+    }
+    // 何も変わらなかったときも今の状態を返す
+    c.lastView = null;
+    flushClient(c);
+  }
+
   function onData(t, connId, raw) {
     if (t !== transport || stopped) return;
     const at = clock.now(); // 順番と秒差に使う時刻はハンドラーの入口で取る
@@ -387,6 +502,9 @@ export function createBoardSession({
         break;
       case 'press':
         if (c.role === 'player') press(c, m, at);
+        break;
+      case 'cmd':
+        if (c.role === 'host') command(c, m);
         break;
       case 'ping': {
         send(connId, msg('pong', { sentAt: m.sentAt }));
@@ -478,6 +596,20 @@ export function createBoardSession({
     t.on('close', (connId) => onClose(t, connId));
   }
 
+  function kick(clientId) {
+    const c = clients.get(clientId);
+    if (!c) return;
+    if (c.connId != null) {
+      send(c.connId, msg('kicked', { code: 'byHost' }));
+      conns.delete(c.connId);
+      closeLater(c.connId);
+    }
+    clients.delete(clientId);
+    emit();
+  }
+
+  lastHistory = state().app.history;
+  lastHistoryIndex = state().app.historyIndex;
   const unsubscribe = store.subscribe(onStore);
   lastEpochKey = `${state().buzz.boardBoot}:${state().buzz.epoch}`;
   openTransport();
@@ -500,20 +632,15 @@ export function createBoardSession({
         rtt: c.rtt,
         flashAt: c.flashAt,
       }));
-      list.sort((a, b) => (a.role === b.role ? 0 : a.role === 'player' ? -1 : 1));
+      const ROLE_ORDER = { host: 0, player: 1, viewer: 2 };
+      list.sort((a, b) => ROLE_ORDER[a.role] - ROLE_ORDER[b.role]);
       info = { status, clients: list };
       return info;
     },
-    kick(clientId) {
-      const c = clients.get(clientId);
-      if (!c) return;
-      if (c.connId != null) {
-        send(c.connId, msg('kicked', { code: 'byHost' }));
-        conns.delete(c.connId);
-        closeLater(c.connId);
-      }
-      clients.delete(clientId);
-      emit();
+    kick,
+    // 司会の合言葉を作り直したら、今の司会を外す
+    kickHosts() {
+      for (const c of [...clients.values()]) if (c.role === 'host') kick(c.clientId);
     },
     getStats(clientId) {
       const c = clients.get(clientId);

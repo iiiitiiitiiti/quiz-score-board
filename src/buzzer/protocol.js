@@ -4,6 +4,8 @@ export const PROTOCOL_VERSION = 1;
 export const NAME_MAX = 30;
 export const MAX_PLAYERS = 15;
 export const MAX_VIEWERS = 10;
+export const MAX_HOSTS = 1; // 司会のリモコン（司会用の QR から入る）
+export const HOST_OPS = ['correct', 'wrong', 'through', 'reset', 'undo', 'redo'];
 // PeerJS 1.5.5 の JSON は 16,300 バイト以上を送れない。余裕を見てこれを超えたら分ける
 export const PART_BYTES = 15000;
 
@@ -39,6 +41,7 @@ export function checkFromPhone(m) {
   if (m.v !== PROTOCOL_VERSION) return 'version';
   switch (m.t) {
     case 'hello':
+      if (m.role === 'host') return isStr(m.clientId, 64) && isStr(m.hostKey, 64) && (m.takeover == null || typeof m.takeover === 'boolean') ? m : null;
       return isStr(m.clientId, 64) && (m.role === 'player' || m.role === 'viewer') && isValidBinding(m.binding) ? m : null;
     case 'select':
       // binding が null なら選び直し（未選択に戻す）
@@ -47,6 +50,11 @@ export function checkFromPhone(m) {
       return typeof m.name === 'string' && (m.teamId == null || isStr(m.teamId)) ? m : null;
     case 'press':
       return isInt(m.seq) && isStr(m.boot, 64) && typeof m.boardBoot === 'string' && isInt(m.epoch) ? m : null;
+    // 司会のリモコンの操作。見ていた画面の印（boardBoot・epoch・stamp・target）を一緒に送る
+    case 'cmd':
+      return HOST_OPS.includes(m.op) && isInt(m.seq) && isStr(m.boot, 64) && typeof m.boardBoot === 'string'
+        && isInt(m.epoch) && isInt(m.stamp) && (m.target == null || isStr(m.target))
+        ? m : null;
     case 'ping':
       return isNum(m.sentAt) && (m.rtt == null || isNum(m.rtt)) ? m : null;
     default:

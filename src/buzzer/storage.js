@@ -4,6 +4,7 @@ import { randomId, BUZZ_MODES } from './logic.js';
 const SETTINGS_KEY = 'quiz-scoreboard:buzzer:v1';
 const PHONE_KEY = 'quiz-scoreboard:phone:v1';
 const ROOM_RE = /^[A-Za-z0-9]{8,40}$/;
+const HOST_KEY_RE = /^[A-Za-z0-9]{16,40}$/;
 
 function read(key) {
   try {
@@ -26,15 +27,21 @@ export function isValidRoomId(id) {
   return typeof id === 'string' && ROOM_RE.test(id);
 }
 
-// ボード: 入れているか・部屋ID・誤答のあと
+export function isValidHostKey(key) {
+  return typeof key === 'string' && HOST_KEY_RE.test(key);
+}
+
+// ボード: 入れているか・部屋ID・誤答のあと・司会の合言葉
 export function loadBuzzerSettings() {
   const src = read(SETTINGS_KEY) ?? {};
   const settings = {
     enabled: src.enabled === true,
     roomId: isValidRoomId(src.roomId) ? src.roomId : randomId(22),
     mode: BUZZ_MODES.includes(src.mode) ? src.mode : 'endless',
+    hostKey: isValidHostKey(src.hostKey) ? src.hostKey : randomId(22),
   };
-  if (settings.roomId !== src.roomId) write(SETTINGS_KEY, settings);
+  // 作った値は書いておく。書かないと再読み込みのたびに変わる
+  if (settings.roomId !== src.roomId || settings.hostKey !== src.hostKey) write(SETTINGS_KEY, settings);
   return settings;
 }
 
@@ -55,7 +62,7 @@ export function loadPhoneEntry(roomId) {
   const src = all[roomId] ?? {};
   const entry = {
     clientId: typeof src.clientId === 'string' && src.clientId.length >= 8 ? src.clientId : randomId(16),
-    role: src.role === 'player' || src.role === 'viewer' ? src.role : null,
+    role: src.role === 'player' || src.role === 'viewer' || src.role === 'host' ? src.role : null,
     binding: isBinding(src.binding) ? src.binding : null,
   };
   if (entry.clientId !== src.clientId) savePhoneEntry(roomId, entry);

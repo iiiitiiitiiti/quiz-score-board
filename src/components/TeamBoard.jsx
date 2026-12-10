@@ -3,6 +3,7 @@ import Tooltip from './Tooltip.jsx';
 import { EditableName, AddName } from './NameField.jsx';
 import { isOver, isActive, FINISH_WON, FINISH_OUT } from '../rules/index.js';
 import { canJudge } from '../buzzer/eligibility.js';
+import BuzzOrderBadge from './buzzer/BuzzOrderBadge.jsx';
 import { teamResults, isSlotLocked } from '../rules/aql.js';
 
 const RESULT_BADGES = {
@@ -14,7 +15,7 @@ const RESULT_BADGES = {
 const ADD_BUTTON = 'flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-sm font-semibold bg-panel-edge/60 text-ink hover:bg-panel-edge transition-colors';
 
 // 枠: 番号・名前・点・○✕を1行に並べる
-function SlotRow({ slot, number, rule, disabled, answering, editable, dispatch }) {
+function SlotRow({ slot, number, rule, disabled, answering, order, editable, dispatch }) {
   const names = slot.members.join('・');
   const lockedOut = isSlotLocked(slot);
 
@@ -31,7 +32,11 @@ function SlotRow({ slot, number, rule, disabled, answering, editable, dispatch }
 
   return (
     <li className={`flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border px-3 py-2 ${answering ? 'border-ok ring-4 ring-ok/40' : 'border-panel-edge'} ${lockedOut ? 'bg-panel-edge/40' : ''}`}>
-      <span className="w-5 shrink-0 text-center text-sm font-bold text-ink-dim tabular-nums">{number}</span>
+      {order ? (
+        <BuzzOrderBadge order={order} className="shrink-0" />
+      ) : (
+        <span className="w-5 shrink-0 text-center text-sm font-bold text-ink-dim tabular-nums">{number}</span>
+      )}
 
       <div className="flex-1 min-w-24">
         <ul className="flex flex-col items-start">
@@ -116,7 +121,7 @@ function SlotRow({ slot, number, rule, disabled, answering, editable, dispatch }
   );
 }
 
-function TeamPanel({ team, slots, result, rule, judge, answeringId, editable, dispatch, onWinner }) {
+function TeamPanel({ team, slots, result, rule, judge, answeringId, buzzOrder, editable, dispatch, onWinner }) {
   const badge = RESULT_BADGES[result.result];
   const { target } = rule.params;
 
@@ -179,7 +184,7 @@ function TeamPanel({ team, slots, result, rule, judge, answeringId, editable, di
       {slots.length > 0 && (
         <ul className="flex flex-col gap-2">
           {slots.map((slot, i) => (
-            <SlotRow key={slot.id} slot={slot} number={i + 1} rule={rule} disabled={judge(slot.id) != null} answering={slot.id === answeringId} editable={editable} dispatch={dispatch} />
+            <SlotRow key={slot.id} slot={slot} number={i + 1} rule={rule} disabled={judge(slot.id) != null} answering={slot.id === answeringId} order={buzzOrder?.[slot.id] ?? null} editable={editable} dispatch={dispatch} />
           ))}
         </ul>
       )}
@@ -201,7 +206,7 @@ function TeamPanel({ team, slots, result, rule, judge, answeringId, editable, di
 }
 
 // チーム戦（AQL）のボード。チームごとの枠に○✕を付ける
-export default function TeamBoard({ teams, slots, rule, questionNo, answeringId = null, editable, dispatch, onWinner }) {
+export default function TeamBoard({ teams, slots, rule, questionNo, answeringId = null, buzzOrder = null, editable, dispatch, onWinner }) {
   if (teams.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-20 text-ink-dim rounded-2xl border border-dashed border-panel-edge">
@@ -230,6 +235,7 @@ export default function TeamBoard({ teams, slots, rule, questionNo, answeringId 
             rule={rule}
             judge={judge}
             answeringId={answeringId}
+            buzzOrder={buzzOrder}
             editable={editable}
             dispatch={dispatch}
             onWinner={onWinner}

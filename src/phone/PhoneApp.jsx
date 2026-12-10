@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { isValidRoomId, loadPhoneEntry, savePhoneEntry } from '../buzzer/storage.js';
+import { isValidRoomId, isValidHostKey, loadPhoneEntry, savePhoneEntry } from '../buzzer/storage.js';
 import { createPhoneSession } from '../buzzer/sessionPhone.js';
-import { formatGap } from '../buzzer/actions.js';
+import { formatGap, ordinal } from '../buzzer/actions.js';
 import { NAME_MAX } from '../buzzer/protocol.js';
 
 const clock = {
@@ -14,17 +14,28 @@ const clock = {
 let phone = null;
 let loadError = false;
 
+// 司会用のリンクは #host=合言葉 を持つ（# の後ろはサーバーへ送られない）
+function hostKeyFromHash() {
+  const key = new URLSearchParams(location.hash.slice(1)).get('host');
+  return isValidHostKey(key) ? key : null;
+}
+
 function getPhone(roomId) {
   if (phone || loadError) return phone;
-  const entry = loadPhoneEntry(roomId);
+  const hostKey = hostKeyFromHash();
+  // 司会は部屋ごとに別の clientId を持つ。同じブラウザの押す人のタブと入れ替わり合わないため
+  const entryKey = hostKey ? `${roomId}#host` : roomId;
+  const entry = loadPhoneEntry(entryKey);
   phone = createPhoneSession({
     createTransport: (opts) => transportFactory(opts),
     roomId,
     clientId: entry.clientId,
-    role: entry.role,
-    binding: entry.binding,
+    // 保存済みの役割より、司会用のリンクで開いたことを優先する
+    role: hostKey ? 'host' : entry.role === 'host' ? null : entry.role,
+    binding: hostKey ? null : entry.binding,
+    hostKey,
     clock,
-    onSave: (patch) => savePhoneEntry(roomId, patch),
+    onSave: (patch) => savePhoneEntry(entryKey, patch),
   });
   return phone;
 }
@@ -57,6 +68,8 @@ const STOP_TEXT = {
   full: '満員です。押す人は15台、見るだけの人は10台までです',
   byHost: 'ボードから外されました',
   version: 'ページを再読み込みしてください',
+  badKey: '司会用のリンクが古くなっています。ボードの司会用 QR を読み直してください',
+  hostReplaced: '別のスマホが司会になりました',
 };
 
 function useWakeLock(active) {
@@ -264,14 +277,14 @@ function statusOf(s) {
   if (!v) return { text: '', tone: 'dim', canPress: false };
   const st = v.status;
   if (st.kind === 'test') return { text: 'テスト中（押すとボードの一覧で光ります）', tone: 'dim', canPress: true };
+  // 着順はボタンの中に大きく出す
   if (st.kind === 'order') {
-    return st.n === 1
-      ? { text: '1番！', tone: 'ok', canPress: false, first: true }
-      : { text: `${st.n}番（${formatGap(st.gapMs)}）`, tone: 'lamp', canPress: false };
+    return { text: '', tone: 'dim', canPress: false, first: st.n === 1, rank: ordinal(st.n), gap: st.n > 1 ? formatGap(st.gapMs) : null };
   }
   if (s.notice === 'sent') return { text: '押しました', tone: 'lamp', canPress: false };
   if (st.kind === 'blocked') return { text: st.reason, tone: 'dim', canPress: false };
-  if (st.kind === 'ready') return { text: '押せます', tone: 'ink', canPress: true };
+  // 押せるときは文字を出さず、ボタンの色で知らせる
+  if (st.kind === 'ready') return { text: '', tone: 'ink', canPress: true };
   return { text: '', tone: 'dim', canPress: false };
 }
 
@@ -279,6 +292,7 @@ const TONE = { ng: 'text-ng', ok: 'text-ok', lamp: 'text-lamp', ink: 'text-ink',
 
 function Buzzer({ session, s }) {
   const [flash, setFlash] = useState(false);
+  const [held, setHeld] = useState(false);
   const open = s.link === 'open';
   // つながっていないあいだは押しても届かないので、押せる表示にしない
   const status = open ? statusOf(s) : { text: 'つながるのを待っています', tone: 'dim', canPress: false };
@@ -310,24 +324,30 @@ function Buzzer({ session, s }) {
       <p className={`px-4 pt-2 pb-3 text-center text-2xl font-black min-h-[3.5rem] ${TONE[status.tone]}`} aria-live="assertive">
         {status.text}
       </p>
-      <div className="flex-1 px-4 pb-3 flex">
+      <div className="flex-1 px-4 pb-3 flex items-center justify-center">
         <button
           type="button"
           // 主ポインターの主ボタンで、触れた瞬間に送る（click より早い）。続いて来る click では送らない
           onPointerDown={(e) => {
             if (!e.isPrimary || e.button !== 0) return;
             e.preventDefault();
+            setHeld(true);
             press();
           }}
+          onPointerUp={() => setHeld(false)}
+          onPointerCancel={() => setHeld(false)}
+          onPointerLeave={() => setHeld(false)}
           // キーボードで押したとき（detail が 0）だけ click で送る
           onClick={(e) => { if (e.detail === 0) press(); }}
           onContextMenu={(e) => e.preventDefault()}
           aria-disabled={!pressable}
-          className={`flex-1 rounded-[2rem] text-5xl font-black shadow-lg touch-none transition-colors ${
-            flash ? 'bg-ink text-stage' : status.first ? 'bg-ok text-white' : pressable ? 'bg-lamp text-stage active:bg-lamp/80' : 'bg-panel-edge text-ink-dim'
-          }`}
+          aria-label={status.rank ? `押す（${status.rank}）` : '押す'}
+          className={`buzz-button relative aspect-square w-[min(72vw,52vh)] rounded-full touch-none select-none flex flex-col items-center justify-center font-black ${
+            held && pressable ? 'is-held' : ''
+          } ${flash ? 'tone-flash' : status.first ? 'tone-first' : status.rank ? 'tone-ranked' : pressable ? 'tone-ready' : 'tone-off'}`}
         >
-          押す
+          {status.rank && <span className="text-[min(18vw,13vh)] leading-none tabular-nums">{status.rank}</span>}
+          {status.gap && <span className="mt-2 text-[min(5vw,3.5vh)] font-bold tabular-nums opacity-80">{status.gap}</span>}
         </button>
       </div>
       <div className="flex justify-between px-4 pb-4 text-sm text-ink-dim">
@@ -357,7 +377,7 @@ function Watch({ session, s }) {
             <ol className="flex flex-col gap-1">
               {w.order.map((o) => (
                 <li key={o.n} className={`flex items-baseline gap-2 ${o.current ? 'text-ok font-black text-xl' : 'text-ink'}`}>
-                  <span className="w-10 text-sm">{o.n}番</span>
+                  <span className="w-10 text-sm tabular-nums">{ordinal(o.n)}</span>
                   <span className="flex-1 min-w-0 truncate">{o.name}</span>
                   {o.n > 1 && <span className="text-sm text-ink-dim tabular-nums">{formatGap(o.gapMs)}</span>}
                 </li>
@@ -389,10 +409,75 @@ function Watch({ session, s }) {
   );
 }
 
+const REMOTE_BUTTON = 'flex items-center justify-center gap-1.5 rounded-2xl font-bold transition-transform active:scale-95 disabled:opacity-40 disabled:active:scale-100';
+
+// 司会のリモコン: 答える番の人を見て○✕・スルー・リセット・元に戻す。問題文と答えも見られる
+function Remote({ session, s }) {
+  const r = s.remote;
+  // 返事を待っているあいだは押せない
+  const open = s.link === 'open' && r != null && s.notice !== 'sent';
+  const cmd = (op) => session.command(op);
+  const others = r?.order.filter((o) => !o.current) ?? [];
+  return (
+    <Screen>
+      <LinkBanner s={s} />
+      <div className="flex-1 w-full max-w-md mx-auto flex flex-col gap-3 p-4">
+        <header className="flex items-center gap-2">
+          <span className="px-2 py-0.5 rounded-full bg-lamp/15 text-lamp text-xs font-bold">司会</span>
+          {r?.questionNo != null && <span className="text-lg font-black text-lamp">第{r.questionNo}問</span>}
+          {r?.testing && <span className="ml-auto text-xs font-bold text-ink-dim">接続テスト中</span>}
+        </header>
+
+        <section aria-live="polite" className={`rounded-2xl border-2 px-4 py-3 min-h-[5.5rem] flex items-center gap-3 ${r?.current ? 'border-ok bg-ok/10' : 'border-panel-edge bg-panel'}`}>
+          {r?.current ? (
+            <>
+              <span className="px-2 py-1 rounded-lg bg-ok text-white text-xl font-black tabular-nums">{ordinal(r.current.n)}</span>
+              <span className="flex-1 min-w-0 text-3xl font-black break-words">{r.current.name}</span>
+            </>
+          ) : (
+            <span className="text-lg font-bold text-ink-dim">{open ? 'まだ誰も押していません' : 'つながるのを待っています'}</span>
+          )}
+        </section>
+        {others.length > 0 && (
+          <ol className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+            {others.map((o) => (
+              <li key={o.n} className="tabular-nums"><span className="font-bold text-lamp">{ordinal(o.n)}</span> {o.name} <span className="text-ink-dim">{formatGap(o.gapMs)}</span></li>
+            ))}
+          </ol>
+        )}
+
+        <div className="grid grid-cols-2 gap-3">
+          <button type="button" onClick={() => cmd('correct')} disabled={!open || !r.canJudge} className={`${REMOTE_BUTTON} h-28 bg-ok text-white text-5xl`} aria-label={r ? `${r.labels.correct}を付ける` : '○を付ける'}>
+            {r?.labels.correct ?? '○'}
+          </button>
+          <button type="button" onClick={() => cmd('wrong')} disabled={!open || !r.canJudge} className={`${REMOTE_BUTTON} h-28 bg-ng text-white text-5xl`} aria-label={r ? `${r.labels.wrong}を付ける` : '✕を付ける'}>
+            {r?.labels.wrong ?? '✕'}
+          </button>
+          <button type="button" onClick={() => cmd('through')} disabled={!open || !r.canThrough} className={`${REMOTE_BUTTON} h-14 bg-panel border border-panel-edge text-lg`}>スルー</button>
+          <button type="button" onClick={() => cmd('reset')} disabled={!open} className={`${REMOTE_BUTTON} h-14 bg-panel border border-panel-edge text-lg`}>押した順をリセット</button>
+          <button type="button" onClick={() => cmd('undo')} disabled={!open || !r.canUndo} className={`${REMOTE_BUTTON} h-12 bg-panel border border-panel-edge text-base text-ink-dim`}>元に戻す</button>
+          <button type="button" onClick={() => cmd('redo')} disabled={!open || !r.canRedo} className={`${REMOTE_BUTTON} h-12 bg-panel border border-panel-edge text-base text-ink-dim`}>やり直し</button>
+        </div>
+        {s.notice === 'stale' && <p className="text-sm font-bold text-ng">ボードの様子が変わっていたので取り消しました。画面を見てもう一度押してください</p>}
+        {s.notice === 'unconfirmed' && <p className="text-sm font-bold text-ng">届いたか確かめられません。ボードを見てください</p>}
+
+        {r?.question && (
+          <section className="rounded-2xl bg-panel border border-panel-edge p-4 flex flex-col gap-2 select-text">
+            <p className="text-xs font-bold text-ink-dim">問題 {r.question.no}</p>
+            <p className="text-lg leading-relaxed whitespace-pre-wrap">{r.question.question}</p>
+            <p className="text-xl font-black text-ok whitespace-pre-wrap">{r.question.answer}</p>
+            {r.question.note && <p className="text-sm text-ink-dim whitespace-pre-wrap">{r.question.note}</p>}
+          </section>
+        )}
+      </div>
+    </Screen>
+  );
+}
+
 function PhoneMain({ session }) {
   const s = useSyncExternalStore(session.subscribe, session.getState);
   const [, setTick] = useState(0);
-  useWakeLock(s.role === 'player' && s.link !== 'stopped');
+  useWakeLock((s.role === 'player' || s.role === 'host') && s.link !== 'stopped');
   useForeground(session);
 
   // つなぎ直しの残り秒数を出すため、待っているあいだは1秒ごとに描き直す
@@ -407,14 +492,15 @@ function PhoneMain({ session }) {
       <Center title={STOP_TEXT[s.stopReason] ?? 'つながっていません'}>
         <button
           type="button"
-          onClick={() => (s.stopReason === 'version' ? location.reload() : session.retry())}
+          onClick={() => (s.stopReason === 'version' || s.stopReason === 'badKey' ? location.reload() : session.retry())}
           className="px-6 py-3 rounded-xl bg-lamp text-stage font-bold"
         >
-          {s.stopReason === 'version' ? '再読み込み' : 'もう一度つなぐ'}
+          {s.stopReason === 'version' || s.stopReason === 'badKey' ? '再読み込み' : 'もう一度つなぐ'}
         </button>
       </Center>
     );
   }
+  if (s.role === 'host') return <Remote session={session} s={s} />;
   if (!s.role) return <RoleChooser session={session} />;
   if (s.role === 'viewer') return <Watch session={session} s={s} />;
   if (!s.binding || !s.view?.me) return <Join session={session} s={s} />;

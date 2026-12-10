@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Coins, Lock, LockOpen, Trash2, Trophy } from 'lucide-react';
 import Tooltip from './Tooltip.jsx';
 import { getRule, playerView, isOver, FINISH_WON, FINISH_OUT } from '../rules/index.js';
+import BuzzOrderBadge from './buzzer/BuzzOrderBadge.jsx';
 import { canJudge } from '../buzzer/eligibility.js';
 
 const BADGE_TONES = {
@@ -11,7 +12,7 @@ const BADGE_TONES = {
 };
 
 // 解答者席パネル: 名前 → 電光数字 → 常時表示の操作ボタン、の縦構成
-function PlayerCardShell({ player, locked, finish, answering, badges, isSorting, onRemove, onToggleLock, onWinner, onRename, children, actionButtons }) {
+function PlayerCardShell({ player, locked, finish, answering, order, badges, isSorting, onRemove, onToggleLock, onWinner, onRename, children, actionButtons }) {
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState('');
 
@@ -29,6 +30,9 @@ function PlayerCardShell({ player, locked, finish, answering, badges, isSorting,
     <div className={`relative bg-panel rounded-2xl border shadow-md p-4 pt-2 flex flex-col items-center gap-2 transition-colors ${
       locked ? 'border-ink-dim/50 opacity-60 grayscale' : answering ? 'border-ok ring-4 ring-ok/40' : finish === FINISH_WON ? 'border-lamp ring-2 ring-lamp/30' : finish === FINISH_OUT ? 'border-panel-edge opacity-60' : 'border-panel-edge'
     }`}>
+      {/* 早押しの着順: 左上の角に重ねる（札の行は高さを固定しているので使わない） */}
+      {order && <BuzzOrderBadge order={order} className="absolute top-2 left-2 z-20" />}
+
       {/* LOCKEDウォーターマーク */}
       {locked && (
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-30 rounded-2xl overflow-hidden">
@@ -148,7 +152,7 @@ function ScoreDisplay({ view }) {
   );
 }
 
-export default function PlayerCard({ player, players, rule, questionNo, answering = false, dispatch, isSorting, onWinner }) {
+export default function PlayerCard({ player, players, rule, questionNo, answering = false, order = null, dispatch, isSorting, onWinner }) {
   const locked = player.locked ?? false;
   const def = getRule(rule.id);
   const view = playerView(rule, player, players, questionNo);
@@ -253,6 +257,7 @@ export default function PlayerCard({ player, players, rule, questionNo, answerin
       locked={locked}
       finish={player.finish}
       answering={answering}
+      order={order}
       badges={[...finishBadge, ...view.badges]}
       isSorting={isSorting}
       onRemove={handleRemove}
