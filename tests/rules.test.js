@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applyAnswer,
+  boardNote,
   comparePlayers,
   defaultRule,
   initialPlayFields,
@@ -402,7 +403,18 @@ test('round trip: 前半は○で自分+1・✕でほかの人+1。13点で後�
   g = play(g, ...Array(11).fill('A:o'));
   assert.equal(get(g, 'A').score, 13);
   assert.deepEqual(g.players.map((p) => p.stage), [1, 1, 1]);
-  assert.equal(playerView(g.rule, get(g, 'A'), g.players).sub, '後半');
+  assert.equal(boardNote(g.rule, g.players), '後半');
+  assert.equal(playerView(g.rule, get(g, 'A'), g.players).sub, null);
+});
+
+test('全員同じ文はカードに書かない（+1/-1・サバイバル・round trip）。前半・後半は得点板の上に出す', () => {
+  for (const id of ['plus-minus', 'survival', 'round-trip']) {
+    const g = setup(id);
+    assert.equal(playerView(g.rule, g.players[0], g.players).sub, null, id);
+  }
+  const g = setup('round-trip');
+  assert.equal(boardNote(g.rule, g.players), '前半（13点で後半へ）');
+  assert.equal(boardNote(setup('plus-minus').rule, []), null);
 });
 
 test('round trip: 後半は○でほかの人−1・✕で自分−1。0点で失格、失格が出たら✕は動かない。最後の1人が優勝', () => {

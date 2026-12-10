@@ -27,12 +27,8 @@ export default {
   compare(a, b) {
     return b.score - a.score || a.wrong - b.wrong;
   },
-  view(p, params) {
-    return {
-      kind: 'number',
-      value: p.score,
-      sub: params.target > 0 ? `${params.target}点で勝ち抜け` : null,
-      summary: `${p.score} 点`,
-    };
+  // 勝ち抜け点はカードに書かない（どのカードも同じ文になるため。2026-12-10 にユーザーの依頼で外した）
+  view(p) {
+    return { kind: 'number', value: p.score, summary: `${p.score} 点` };
   },
 };

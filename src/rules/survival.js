@@ -33,6 +33,6 @@ export default {
     return b.score - a.score;
   },
   view(p) {
-    return { kind: 'number', value: p.score, sub: '残りの持ち点', summary: `残り ${p.score} 点` };
+    return { kind: 'number', value: p.score, summary: `残り ${p.score} 点` };
   },
 };

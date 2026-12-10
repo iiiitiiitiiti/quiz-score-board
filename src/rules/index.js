@@ -163,6 +163,12 @@ export function comparePlayers(rule, a, b) {
   return getRule(rule.id).compare(a, b, rule.params);
 }
 
+// 全員に同じ試合の状態（前半・後半など）。得点板の上に1回だけ出す。無いルールは null
+// カードの sub には、人によって違うことだけを書く（全員同じ文は書かない）
+export function boardNote(rule, players) {
+  return getRule(rule.id).boardNote?.(players, rule.params) ?? null;
+}
+
 // questionNo を渡すと、休み中の人に「休み あと○問」の札を足す
 export function playerView(rule, player, players, questionNo) {
   const v = getRule(rule.id).view(player, rule.params, players);

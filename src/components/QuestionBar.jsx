@@ -1,11 +1,19 @@
 import { SkipForward } from 'lucide-react';
-import { getRule, questionLimit, isOver, isDecided, hasNoSlots } from '../rules/index.js';
+import { getRule, questionLimit, isOver, isDecided, hasNoSlots, boardNote } from '../rules/index.js';
 
 // 得点板のすぐ上の行。問題の数を使うルールでは、今の問題番号と、誰も答えずに次へ進むスルーを帯で出す
-// children には得点板ごとの操作（得点順など）を受け、同じ行の右に並べる。問題の数を使わないルールではその操作だけを出す
+// children には得点板ごとの操作（得点順など）を受け、同じ行の右に並べる
+// 問題の数を使わないルールでは、全員に同じ試合の状態（前半・後半など。画像にも写す）とその操作だけを出す
 export default function QuestionBar({ rule, players, questionNo, dispatch, children = null }) {
   if (!getRule(rule.id).usesQuestions) {
-    return children ? <div data-share-hide className="mb-4 flex justify-end gap-2">{children}</div> : null;
+    const note = boardNote(rule, players);
+    if (!note && !children) return null;
+    return (
+      <div className="mb-4 flex items-center gap-3">
+        {note && <p className="text-lg font-bold text-ink">{note}</p>}
+        {children && <div data-share-hide className="ml-auto flex gap-2">{children}</div>}
+      </div>
+    );
   }
 
   const limit = questionLimit(rule);

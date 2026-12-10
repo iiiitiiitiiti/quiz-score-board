@@ -43,13 +43,11 @@ export default {
   compare(a, b) {
     return b.score - a.score;
   },
-  view(p, params, players = []) {
-    const second = inSecondHalf(players);
-    return {
-      kind: 'number',
-      value: p.score,
-      sub: second ? '後半' : `前半（${params.target}点で後半へ）`,
-      summary: `${p.score} 点`,
-    };
+  // 前半か後半かは全員同じなので、カードには書かず得点板の上に1回だけ出す
+  boardNote(players, params) {
+    return inSecondHalf(players) ? '後半' : `前半（${params.target}点で後半へ）`;
+  },
+  view(p) {
+    return { kind: 'number', value: p.score, summary: `${p.score} 点` };
   },
 };
