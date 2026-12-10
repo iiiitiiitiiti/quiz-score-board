@@ -1,9 +1,12 @@
 import { SkipForward } from 'lucide-react';
 import { getRule, questionLimit, isOver, isDecided, hasNoSlots } from '../rules/index.js';
 
-// 問題の数を使うルールだけに出す帯: 今の問題番号と、誰も答えずに次へ進むスルー
-export default function QuestionBar({ rule, players, questionNo, dispatch }) {
-  if (!getRule(rule.id).usesQuestions) return null;
+// 得点板のすぐ上の行。問題の数を使うルールでは、今の問題番号と、誰も答えずに次へ進むスルーを帯で出す
+// children には得点板ごとの操作（得点順など）を受け、同じ行の右に並べる。問題の数を使わないルールではその操作だけを出す
+export default function QuestionBar({ rule, players, questionNo, dispatch, children = null }) {
+  if (!getRule(rule.id).usesQuestions) {
+    return children ? <div data-share-hide className="mb-4 flex justify-end gap-2">{children}</div> : null;
+  }
 
   const limit = questionLimit(rule);
   const over = isOver(rule, questionNo);
@@ -29,16 +32,19 @@ export default function QuestionBar({ rule, players, questionNo, dispatch }) {
           </>
         )}
       </p>
-      <button
-        data-share-hide
-        onClick={handleThrough}
-        disabled={stopped}
-        className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-panel-edge/60 hover:bg-panel-edge text-ink text-sm font-semibold transition-colors active:scale-95 disabled:cursor-not-allowed disabled:opacity-50"
-        title="誰も正解しなかった問題を飛ばして次の問題へ進みます"
-      >
-        <SkipForward size={15} />
-        スルー
-      </button>
+      <div data-share-hide className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={handleThrough}
+          disabled={stopped}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-panel-edge/60 hover:bg-panel-edge text-ink text-sm font-semibold transition-colors active:scale-95 disabled:cursor-not-allowed disabled:opacity-50"
+          title="誰も正解しなかった問題を飛ばして次の問題へ進みます"
+        >
+          <SkipForward size={15} />
+          スルー
+        </button>
+        {children}
+      </div>
     </div>
   );
 }

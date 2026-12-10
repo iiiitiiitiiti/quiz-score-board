@@ -28,6 +28,7 @@
 - history は保存時に直近500件へ切り詰め（`slice(-500)`）
 - `state.rule = { id, params }`。プレイヤーはどのルールでも `PLAY_FIELDS`（score / correct / wrong / finish / finishOrder など）を全部持つ。ルール切り替え（`rule/set`）とスコアリセットは `PLAY_FIELDS`・`questionNo`・履歴をルールの最初の値に戻す
 - **変更後は `npm test` も実行する**（`node --test`。tests/ は lint の対象外）
+- **重ねて出す画面（ダイアログ）は `src/lib/useDialog.js` を通す**（中へフォーカス・Tab は中だけ・Esc で閉じる・閉じたら元へ戻す）。最初にフォーカスを置くものに `data-autofocus` を付ける。押せるものはキーボードでも押せるようにし（掴んで並べ替えるカードの名前だけは `role="button"` の span）、アイコンだけのボタンは 32px（`p-2` + 16px）以上にする。経緯は `docs/decisions/008_ui-keyboard-targets-feedback.md`
 - 「画面をコピー」の画像にはボタン類を写さない。**ボタンや入力欄を足したら、それ自体か外側の枠に `data-share-hide` を付ける**。アイコンだけのボタンは `Tooltip` で包み、`title` は付けない（二重に出る）。逆に画像にだけ出すものは `data-share-only` と `hidden` を付ける（ルール名の札）
 
 ## スマホ早押し

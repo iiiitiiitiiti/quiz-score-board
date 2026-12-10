@@ -1,4 +1,5 @@
 import { X } from 'lucide-react';
+import { useDialog } from '../lib/useDialog.js';
 import { RULES } from '../rules/index.js';
 
 const sections = [
@@ -99,18 +100,26 @@ const sections = [
 ];
 
 export default function HelpModal({ onClose }) {
+  const dialogRef = useDialog(onClose);
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4"
+      className="scrim-in fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
     >
-      <div className="relative bg-panel border border-panel-edge rounded-2xl shadow-xl w-full max-w-xl max-h-[85vh] flex flex-col">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="help-title"
+        tabIndex={-1}
+        className="dialog-in relative bg-panel border border-panel-edge rounded-2xl shadow-xl w-full max-w-xl max-h-[85vh] flex flex-col"
+      >
         {/* ヘッダー */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-panel-edge">
-          <h2 className="text-lg font-bold text-ink">使い方ガイド</h2>
+          <h2 id="help-title" className="text-lg font-bold text-ink">使い方ガイド</h2>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-ink-dim hover:text-ink hover:bg-panel-edge transition-colors"
+            className="p-2 rounded-lg text-ink-dim hover:text-ink hover:bg-panel-edge transition-colors"
             aria-label="閉じる"
           >
             <X size={18} />
@@ -118,10 +127,11 @@ export default function HelpModal({ onClose }) {
         </div>
 
         {/* コンテンツ */}
-        <div className="overflow-y-auto px-6 py-5 space-y-5">
+        {/* キーボードでも読み進められるよう、スクロールする枠にフォーカスを置けるようにする */}
+        <div tabIndex={0} role="region" aria-label="使い方の本文" className="overflow-y-auto px-6 py-5 space-y-5">
           {sections.map((section) => (
             <div key={section.title}>
-              <h3 className="text-xs font-bold text-lamp uppercase tracking-widest mb-2">
+              <h3 className="text-sm font-bold text-lamp mb-2">
                 {section.title}
               </h3>
               <ul className="space-y-1.5">
@@ -139,6 +149,7 @@ export default function HelpModal({ onClose }) {
         {/* フッター */}
         <div className="px-6 py-4 border-t border-panel-edge flex justify-end">
           <button
+            data-autofocus
             onClick={onClose}
             className="px-4 py-2 rounded-xl text-sm font-semibold bg-lamp text-stage hover:bg-lamp/85 transition-colors"
           >

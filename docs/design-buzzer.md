@@ -264,7 +264,7 @@ function root(state, action) {
 | キー | 置き場 | 中身 |
 |---|---|---|
 | `quiz-scoreboard:v1` | localStorage | 今のまま。早押しの項目は足さない |
-| `quiz-scoreboard:buzzer:v1` | localStorage | 入れているか・部屋ID・誤答のあと・音 |
+| `quiz-scoreboard:buzzer:v1` | localStorage | 入れているか・部屋ID・誤答のあと・音・パネルを開いているか（`panelOpen`） |
 | `quiz-scoreboard:buzz-state:v1` | sessionStorage | 早押しの状態（押した順・答える番・誤答した人・問題番号） |
 | `quiz-scoreboard:phone:v1` | localStorage（子機） | 部屋IDごとの clientId・役割・binding |
 

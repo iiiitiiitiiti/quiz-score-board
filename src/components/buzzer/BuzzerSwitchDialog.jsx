@@ -1,20 +1,17 @@
-import { useEffect } from 'react';
+import { useDialog } from '../../lib/useDialog.js';
 
 // スマホ早押しを入れる・止めるときの確認。点数と履歴を引き継ぐか最初に戻すかを選ぶ
 export default function BuzzerSwitchDialog({ enabling, onConfirm, onCancel }) {
-  useEffect(() => {
-    const onKey = (e) => { if (e.key === 'Escape') onCancel(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onCancel]);
+  const dialogRef = useDialog(onCancel);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onCancel}>
+    <div className="scrim-in fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onCancel}>
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="buzzer-switch-title"
-        className="w-full max-w-md bg-panel rounded-2xl shadow-xl p-6 flex flex-col gap-4"
+        className="dialog-in w-full max-w-md bg-panel rounded-2xl shadow-xl p-6 flex flex-col gap-4"
         onClick={(e) => e.stopPropagation()}
       >
         <h2 id="buzzer-switch-title" className="text-lg font-bold text-ink">
@@ -28,7 +25,7 @@ export default function BuzzerSwitchDialog({ enabling, onConfirm, onCancel }) {
         <div className="flex flex-col gap-2">
           <button
             type="button"
-            autoFocus
+            data-autofocus
             onClick={() => onConfirm(false)}
             className="px-4 py-2.5 rounded-xl text-sm font-bold bg-lamp text-stage hover:bg-lamp/85 transition-colors"
           >

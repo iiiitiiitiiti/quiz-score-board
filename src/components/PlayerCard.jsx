@@ -3,6 +3,7 @@ import { Coins, Lock, LockOpen, Trash2, Trophy } from 'lucide-react';
 import Tooltip from './Tooltip.jsx';
 import { getRule, playerView, isOver, FINISH_WON, FINISH_OUT } from '../rules/index.js';
 import BuzzOrderBadge from './buzzer/BuzzOrderBadge.jsx';
+import Pop from './Pop.jsx';
 import { canJudge } from '../buzzer/eligibility.js';
 
 const BADGE_TONES = {
@@ -44,34 +45,34 @@ function PlayerCardShell({ player, locked, finish, answering, order, badges, isS
 
       {/* 管理アイコン列: ロック・優勝・削除 */}
       {!isSorting && (
-        <div data-share-hide className="w-full flex justify-end gap-0.5">
+        <div data-share-hide className="w-full flex justify-end">
           <Tooltip label={locked ? 'ロック解除' : 'ロック'} align="end">
             <button
               onClick={onToggleLock}
-              className={`p-1.5 rounded-lg transition-colors ${
+              className={`p-2 rounded-lg transition-colors ${
                 locked ? 'text-lamp hover:bg-lamp/15' : 'text-ink-dim hover:text-ink hover:bg-panel-edge'
               }`}
               aria-label={locked ? `${player.name} のロックを解除` : `${player.name} をロック`}
             >
-              {locked ? <LockOpen size={14} /> : <Lock size={14} />}
+              {locked ? <LockOpen size={16} /> : <Lock size={16} />}
             </button>
           </Tooltip>
           <Tooltip label="優勝確定" align="end">
             <button
               onClick={onWinner}
-              className="p-1.5 rounded-lg text-ink-dim hover:text-lamp hover:bg-lamp/15 transition-colors"
+              className="p-2 rounded-lg text-ink-dim hover:text-lamp hover:bg-lamp/15 transition-colors"
               aria-label={`${player.name} を優勝者に設定`}
             >
-              <Trophy size={14} />
+              <Trophy size={16} />
             </button>
           </Tooltip>
           <Tooltip label="削除" align="end">
             <button
               onClick={onRemove}
-              className="p-1.5 rounded-lg text-ink-dim hover:text-ng hover:bg-ng/15 transition-colors"
+              className="p-2 rounded-lg text-ink-dim hover:text-ng hover:bg-ng/15 transition-colors"
               aria-label={`${player.name} を削除`}
             >
-              <Trash2 size={14} />
+              <Trash2 size={16} />
             </button>
           </Tooltip>
         </div>
@@ -83,11 +84,12 @@ function PlayerCardShell({ player, locked, finish, answering, order, badges, isS
           type="text"
           value={draftName}
           maxLength={30}
+          aria-label="プレイヤー名"
           onChange={(e) => setDraftName(e.target.value)}
           onBlur={commitName}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.nativeEvent.isComposing) commitName();
-            if (e.key === 'Escape') setEditingName(false);
+            if (e.key === 'Escape' && !e.nativeEvent.isComposing) setEditingName(false);
           }}
           // 親カードが draggable のため、dragstart を潰さないと入力内のテキスト選択がドラッグに化ける
           draggable
@@ -95,12 +97,22 @@ function PlayerCardShell({ player, locked, finish, answering, order, badges, isS
           className="text-lg font-semibold text-ink text-center w-full px-2 leading-snug bg-transparent border-b-2 border-lamp outline-none"
         />
       ) : (
-        <p
-          className="text-lg font-semibold text-ink text-center break-words w-full px-2 leading-snug cursor-pointer hover:text-lamp transition-colors"
-          onClick={startEditName}
-          title="クリックして名前を編集"
-        >
-          {player.name}
+        <p className="w-full px-2 text-center text-lg font-semibold text-ink leading-snug">
+          {/* button 要素にすると、Firefox で名前の上からカードを掴めなくなる。役割とキー操作だけをボタンにする */}
+          <span
+            role="button"
+            tabIndex={0}
+            onClick={startEditName}
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter' && e.key !== ' ') return;
+              e.preventDefault();
+              startEditName();
+            }}
+            title="クリックして名前を編集"
+            className="inline-block max-w-full break-words rounded-lg cursor-pointer hover:text-lamp transition-colors"
+          >
+            {player.name}
+          </span>
         </p>
       )}
 
@@ -125,11 +137,11 @@ function ScoreDisplay({ view }) {
     return (
       <div className="h-14 flex items-center gap-2">
         <span className="text-xl font-bold text-ok leading-none">○</span>
-        <span className="text-4xl font-black text-ok tabular-nums leading-none">{view.correct}</span>
+        <Pop value={view.correct} className="text-4xl font-black text-ok tabular-nums leading-none" />
         {view.correctMax != null && <span className="text-base font-bold text-ok/70 tabular-nums leading-none">/{view.correctMax}</span>}
         <div className="w-px h-8 bg-panel-edge mx-1" />
         <span className="text-xl font-bold text-ng leading-none">✕</span>
-        <span className="text-4xl font-black text-ng tabular-nums leading-none">{view.wrong}</span>
+        <Pop value={view.wrong} className="text-4xl font-black text-ng tabular-nums leading-none" />
         {view.wrongMax != null && <span className="text-base font-bold text-ng/70 tabular-nums leading-none">/{view.wrongMax}</span>}
       </div>
     );
@@ -137,7 +149,7 @@ function ScoreDisplay({ view }) {
   if (view.kind === 'text') {
     return (
       <p className="h-14 flex items-center text-2xl font-black tabular-nums text-lamp leading-none text-center">
-        {view.value}
+        <Pop value={view.value} />
       </p>
     );
   }
@@ -147,7 +159,7 @@ function ScoreDisplay({ view }) {
       className="h-14 flex items-center text-5xl font-black tabular-nums text-lamp leading-none"
       style={{ textShadow: '0 0 24px rgba(217, 119, 6, 0.25)' }}
     >
-      {view.value}
+      <Pop value={view.value} />
     </p>
   );
 }

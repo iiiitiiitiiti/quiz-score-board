@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import confetti from 'canvas-confetti';
 import { X } from 'lucide-react';
+import { useDialog } from '../lib/useDialog.js';
 
 function fire(particleRatio, opts) {
   confetti({
@@ -20,6 +21,7 @@ function launchConfetti() {
 
 export default function WinnerOverlay({ winner, onClose }) {
   const hasLaunched = useRef(false);
+  const dialogRef = useDialog(onClose);
 
   useEffect(() => {
     if (hasLaunched.current) return;
@@ -32,7 +34,11 @@ export default function WinnerOverlay({ winner, onClose }) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center"
+      ref={dialogRef}
+      role="dialog"
+      aria-modal="true"
+      aria-label={`優勝: ${winner.name}`}
+      className="scrim-in fixed inset-0 z-50 flex items-center justify-center"
       style={{ background: 'linear-gradient(135deg, rgba(10,10,40,0.92) 0%, rgba(40,10,60,0.95) 100%)' }}
       onClick={onClose}
     >
@@ -47,7 +53,7 @@ export default function WinnerOverlay({ winner, onClose }) {
 
       {/* カード本体 */}
       <div
-        className="relative flex flex-col items-center gap-6 px-10 py-12 rounded-3xl text-center max-w-sm w-full mx-4"
+        className="dialog-in relative flex flex-col items-center gap-6 px-10 py-12 rounded-3xl text-center max-w-sm w-full mx-4"
         style={{
           background: 'linear-gradient(160deg, #1a1a3e 0%, #2d1b4e 100%)',
           border: '2px solid rgba(255,215,0,0.4)',
@@ -94,6 +100,7 @@ export default function WinnerOverlay({ winner, onClose }) {
 
         {/* 閉じるボタン（カード内） */}
         <button
+          data-autofocus
           onClick={onClose}
           className="mt-2 px-8 py-2.5 rounded-full text-sm font-semibold transition-all active:scale-95"
           style={{

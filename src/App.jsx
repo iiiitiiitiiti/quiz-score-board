@@ -6,7 +6,6 @@ import ProblemArea from './components/ProblemArea.jsx';
 import ScoreBoard from './components/ScoreBoard.jsx';
 import TeamBoard from './components/TeamBoard.jsx';
 import Toolbar from './components/Toolbar.jsx';
-import QuestionBar from './components/QuestionBar.jsx';
 import ErrorBanner from './components/ErrorBanner.jsx';
 import HelpModal from './components/HelpModal.jsx';
 import WinnerOverlay from './components/WinnerOverlay.jsx';
@@ -165,16 +164,20 @@ function App({ store }) {
                 dispatch({ type: 'title/update', payload: { title: e.target.value } })
               }
               onBlur={() => setEditingTitle(false)}
-              onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) setEditingTitle(false); }}
+              onKeyDown={(e) => { if ((e.key === 'Enter' || e.key === 'Escape') && !e.nativeEvent.isComposing) setEditingTitle(false); }}
+              aria-label="タイトル"
               autoFocus
             />
           ) : (
-            <h1
-              className="text-2xl font-bold text-ink tracking-tight cursor-pointer hover:text-lamp transition-colors"
-              onClick={() => setEditingTitle(true)}
-              title="クリックして編集"
-            >
-              {state.title || 'クイズ得点板'}
+            <h1 className="min-w-0 text-2xl font-bold text-ink tracking-tight">
+              <button
+                type="button"
+                onClick={() => setEditingTitle(true)}
+                title="クリックして編集"
+                className="max-w-full text-left wrap-anywhere rounded-lg cursor-pointer hover:text-lamp transition-colors"
+              >
+                {state.title || 'クイズ得点板'}
+              </button>
             </h1>
           )}
 
@@ -281,13 +284,20 @@ function App({ store }) {
         </div>
 
         {buzzer.enabled && (
-          <BuzzerPanel runtime={runtime} roomId={buzzer.roomId} app={state} buzz={buzz} dispatch={dispatch} onRegenerate={handleRegenerate} />
+          <BuzzerPanel
+            runtime={runtime}
+            roomId={buzzer.roomId}
+            app={state}
+            buzz={buzz}
+            dispatch={dispatch}
+            open={buzzer.panelOpen}
+            onToggleOpen={() => updateBuzzer({ panelOpen: !buzzer.panelOpen })}
+            onRegenerate={handleRegenerate}
+          />
         )}
 
-        <QuestionBar rule={state.rule} players={pool} questionNo={state.questionNo} dispatch={dispatch} />
-
         {usesTeams ? (
-          <TeamBoard teams={state.teams} slots={state.slots} rule={state.rule} questionNo={state.questionNo} answeringId={buzzer.enabled ? buzz.current : null} buzzOrder={buzzOrder} editable={canEditTeams(state)} dispatch={dispatch} onWinner={setWinner} />
+          <TeamBoard dispatch={dispatch} teams={state.teams} slots={state.slots} rule={state.rule} questionNo={state.questionNo} answeringId={buzzer.enabled ? buzz.current : null} buzzOrder={buzzOrder} editable={canEditTeams(state)} onWinner={setWinner} />
         ) : (
           <ScoreBoard
             players={state.players}

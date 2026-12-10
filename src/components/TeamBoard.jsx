@@ -4,6 +4,8 @@ import { EditableName, AddName } from './NameField.jsx';
 import { isOver, isActive, FINISH_WON, FINISH_OUT } from '../rules/index.js';
 import { canJudge } from '../buzzer/eligibility.js';
 import BuzzOrderBadge from './buzzer/BuzzOrderBadge.jsx';
+import Pop from './Pop.jsx';
+import QuestionBar from './QuestionBar.jsx';
 import { teamResults, isSlotLocked } from '../rules/aql.js';
 
 const RESULT_BADGES = {
@@ -53,10 +55,10 @@ function SlotRow({ slot, number, rule, disabled, answering, order, editable, dis
                   <button
                     type="button"
                     onClick={() => dispatch({ type: 'member/remove', payload: { slotId: slot.id, index: i } })}
-                    className="p-1 rounded-lg text-ink-dim hover:text-ng hover:bg-ng/15 transition-colors"
+                    className="p-1.5 rounded-lg text-ink-dim hover:text-ng hover:bg-ng/15 transition-colors"
                     aria-label={`${name} を枠から外す`}
                   >
-                    <X size={12} />
+                    <X size={14} />
                   </button>
                 </Tooltip>
               )}
@@ -70,7 +72,7 @@ function SlotRow({ slot, number, rule, disabled, answering, order, editable, dis
               icon={<UserPlus size={12} />}
               placeholder="名前"
               onAdd={(name) => dispatch({ type: 'member/add', payload: { slotId: slot.id, name } })}
-              buttonClassName="flex items-center gap-1 text-xs text-ink-dim hover:text-ink transition-colors"
+              buttonClassName="flex items-center gap-1 py-1 rounded-lg text-xs text-ink-dim hover:text-ink transition-colors"
             />
           </div>
         )}
@@ -83,7 +85,7 @@ function SlotRow({ slot, number, rule, disabled, answering, order, editable, dis
         ) : (
           slot.wrong > 0 && <span className="text-sm font-bold text-ng whitespace-nowrap">✕{slot.wrong}</span>
         )}
-        <span className="min-w-8 text-right text-3xl font-black text-lamp tabular-nums leading-none">{slot.score}</span>
+        <Pop value={slot.score} className="min-w-8 text-right text-3xl font-black text-lamp tabular-nums leading-none" />
         <div data-share-hide className="flex items-center gap-1.5">
           <button
             type="button"
@@ -108,10 +110,10 @@ function SlotRow({ slot, number, rule, disabled, answering, order, editable, dis
               <button
                 type="button"
                 onClick={handleRemove}
-                className="p-1.5 rounded-lg text-ink-dim hover:text-ng hover:bg-ng/15 transition-colors"
+                className="p-2 rounded-lg text-ink-dim hover:text-ng hover:bg-ng/15 transition-colors"
                 aria-label={`${number}番の枠（${names}）を削除`}
               >
-                <Trash2 size={14} />
+                <Trash2 size={16} />
               </button>
             </Tooltip>
           )}
@@ -150,15 +152,15 @@ function TeamPanel({ team, slots, result, rule, judge, answeringId, buzzOrder, e
         {badge && (
           <span className={`shrink-0 mt-1 px-2 py-1 rounded-full border text-xs font-bold leading-none ${badge.className}`}>{badge.label}</span>
         )}
-        <div data-share-hide className="flex gap-0.5">
+        <div data-share-hide className="flex">
           <Tooltip label="優勝確定" align="end">
             <button
               type="button"
               onClick={() => onWinner({ name: team.name, summary: `${result.score ?? 0} ポイント` })}
-              className="p-1.5 rounded-lg text-ink-dim hover:text-lamp hover:bg-lamp/15 transition-colors"
+              className="p-2 rounded-lg text-ink-dim hover:text-lamp hover:bg-lamp/15 transition-colors"
               aria-label={`${team.name} を優勝者に設定`}
             >
-              <Trophy size={14} />
+              <Trophy size={16} />
             </button>
           </Tooltip>
           {editable && (
@@ -166,10 +168,10 @@ function TeamPanel({ team, slots, result, rule, judge, answeringId, buzzOrder, e
               <button
                 type="button"
                 onClick={handleRemove}
-                className="p-1.5 rounded-lg text-ink-dim hover:text-ng hover:bg-ng/15 transition-colors"
+                className="p-2 rounded-lg text-ink-dim hover:text-ng hover:bg-ng/15 transition-colors"
                 aria-label={`${team.name} を削除`}
               >
-                <Trash2 size={14} />
+                <Trash2 size={16} />
               </button>
             </Tooltip>
           )}
@@ -177,7 +179,7 @@ function TeamPanel({ team, slots, result, rule, judge, answeringId, buzzOrder, e
       </div>
 
       <p className="flex flex-wrap items-baseline justify-center gap-x-2 tabular-nums">
-        <span className="text-5xl font-black text-lamp leading-none">{result.score ?? '−'}</span>
+        <Pop value={result.score ?? '−'} className="text-5xl font-black text-lamp leading-none" />
         <span className="text-lg font-bold text-ink-dim">/ {target}</span>
       </p>
 
@@ -207,11 +209,16 @@ function TeamPanel({ team, slots, result, rule, judge, answeringId, buzzOrder, e
 
 // チーム戦（AQL）のボード。チームごとの枠に○✕を付ける
 export default function TeamBoard({ teams, slots, rule, questionNo, answeringId = null, buzzOrder = null, editable, dispatch, onWinner }) {
+  const bar = <QuestionBar rule={rule} players={slots} questionNo={questionNo} dispatch={dispatch} />;
+
   if (teams.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center py-20 text-ink-dim rounded-2xl border border-dashed border-panel-edge">
-        <p className="text-lg font-medium">チームがありません</p>
-        <p data-share-hide className="text-sm mt-1">「チームを追加」ボタンから追加してください</p>
+      <div>
+        {bar}
+        <div className="flex flex-col items-center justify-center py-20 text-ink-dim rounded-2xl border border-dashed border-panel-edge">
+          <p className="text-lg font-medium">チームがありません</p>
+          <p data-share-hide className="text-sm mt-1">「チームを追加」ボタンから追加してください</p>
+        </div>
       </div>
     );
   }
@@ -222,6 +229,7 @@ export default function TeamBoard({ teams, slots, rule, questionNo, answeringId 
 
   return (
     <div>
+      {bar}
       {!editable && (
         <p data-share-hide className="mb-3 text-sm text-ink-dim">試合中はチームと枠の数を変えられません。変えるときは「スコアリセット」を押してください。</p>
       )}

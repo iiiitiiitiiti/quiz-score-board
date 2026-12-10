@@ -121,7 +121,11 @@ function Center({ title, children }) {
   );
 }
 
-const BIG_BUTTON = 'w-full py-4 rounded-2xl text-lg font-bold transition-colors active:scale-[0.98]';
+const BIG_BUTTON = 'w-full py-4 rounded-2xl text-lg font-bold transition-transform active:scale-[0.98]';
+// 文字だけの小さな操作。指で押せる高さ（44px 以上）を取る
+const TEXT_LINK = 'px-3 py-3 rounded-lg text-sm text-ink-dim underline underline-offset-4 active:bg-panel-edge/60';
+// 名前やチームを選ぶボタン
+const PICK_BUTTON = 'w-full py-3 px-2 rounded-xl bg-panel border border-panel-edge transition-colors active:bg-lamp/15 active:border-lamp';
 
 function LinkBanner({ s }) {
   if (s.link === 'open') {
@@ -165,7 +169,7 @@ function RoleChooser({ session, s }) {
         </button>
         {/* 司会がいると分かったあとは、上の「司会の交代を頼む」から頼む */}
         {!(s.error === 'hostTaken' || s.error === 'hostDenied' || s.hostAsk) && (
-          <button type="button" onClick={() => session.setRole('host')} className="mt-2 py-3 rounded-xl text-base font-semibold text-ink-dim underline">
+          <button type="button" onClick={() => session.setRole('host')} className="mt-2 py-3 rounded-xl text-base font-semibold text-ink-dim underline underline-offset-4 active:bg-panel-edge/60">
             司会（○✕を付けるリモコン）
           </button>
         )}
@@ -219,7 +223,7 @@ function Join({ session, s }) {
         <ul className="grid grid-cols-2 gap-2">
           {roster.players.map((p) => (
             <li key={p.id}>
-              <button type="button" onClick={() => session.select({ kind: 'player', playerId: p.id })} className="w-full py-3 px-2 rounded-xl bg-panel border border-panel-edge font-semibold break-words">
+              <button type="button" onClick={() => session.select({ kind: 'player', playerId: p.id })} className={`${PICK_BUTTON} font-semibold break-words`}>
                 {p.name}
               </button>
             </li>
@@ -237,7 +241,7 @@ function Join({ session, s }) {
         <ul className="flex flex-col gap-2">
           {roster.teams.map((t) => (
             <li key={t.id}>
-              <button type="button" onClick={() => setTeamId(t.id)} className="w-full py-3 rounded-xl bg-panel border border-panel-edge font-bold text-lg">
+              <button type="button" onClick={() => setTeamId(t.id)} className={`${PICK_BUTTON} font-bold text-lg`}>
                 {t.name}
               </button>
             </li>
@@ -246,12 +250,12 @@ function Join({ session, s }) {
       )
     ) : (
       <>
-        <button type="button" onClick={() => setTeamId(null)} className="text-sm text-ink-dim underline self-start">チームを選び直す</button>
+        <button type="button" onClick={() => setTeamId(null)} className={`${TEXT_LINK} -ml-3 self-start`}>チームを選び直す</button>
         <p className="font-bold text-lg">{team.name}</p>
         <ul className="grid grid-cols-2 gap-2">
           {team.members.map((m) => (
             <li key={`${m.slotId}:${m.name}`}>
-              <button type="button" onClick={() => session.select({ kind: 'member', slotId: m.slotId, name: m.name })} className="w-full py-3 px-2 rounded-xl bg-panel border border-panel-edge font-semibold break-words">
+              <button type="button" onClick={() => session.select({ kind: 'member', slotId: m.slotId, name: m.name })} className={`${PICK_BUTTON} font-semibold break-words`}>
                 {m.name}
               </button>
             </li>
@@ -269,7 +273,7 @@ function Join({ session, s }) {
         {s.notice === 'replaced' && <p className="text-sm font-bold text-ng">別のスマホが同じ名前を選びました。選び直してください</p>}
         {error && <p className="text-sm font-bold text-ng">{error}</p>}
         {body}
-        <button type="button" onClick={() => session.setRole('viewer')} className="mt-auto text-sm text-ink-dim underline">観戦にする</button>
+        <button type="button" onClick={() => session.setRole('viewer')} className={`${TEXT_LINK} mt-auto self-center`}>観戦にする</button>
       </div>
     </Screen>
   );
@@ -357,9 +361,9 @@ function Buzzer({ session, s }) {
           {status.gap && <span className="mt-2 text-[min(5vw,3.5vh)] font-bold tabular-nums opacity-80">{status.gap}</span>}
         </button>
       </div>
-      <div className="flex justify-between px-4 pb-4 text-sm text-ink-dim">
-        <button type="button" onClick={() => session.unselect()} className="underline">選び直す</button>
-        <span className="tabular-nums">{s.rtt != null ? `電波の遅さ ${s.rtt}ms` : ''}</span>
+      <div className="relative flex items-center justify-between px-1 pb-1 text-sm text-ink-dim">
+        <button type="button" onClick={() => session.unselect()} className={TEXT_LINK}>選び直す</button>
+        <span className="px-3 tabular-nums">{s.rtt != null ? `電波の遅さ ${s.rtt}ms` : ''}</span>
       </div>
     </Screen>
   );
@@ -411,7 +415,7 @@ function Watch({ session, s }) {
             </div>
           ))}
         </section>
-        <button type="button" onClick={() => session.setRole('player')} className="mt-auto text-sm text-ink-dim underline">押す側にする</button>
+        <button type="button" onClick={() => session.setRole('player')} className={`${TEXT_LINK} mt-auto self-center`}>押す側にする</button>
       </div>
     </Screen>
   );
@@ -506,7 +510,7 @@ function Remote({ session, s }) {
             </ul>
           </section>
         )}
-        <button type="button" onClick={() => session.setRole('viewer')} className="mt-auto self-center text-sm text-ink-dim underline">司会をやめて観戦にする</button>
+        <button type="button" onClick={() => session.setRole('viewer')} className={`${TEXT_LINK} mt-auto self-center`}>司会をやめて観戦にする</button>
       </div>
     </Screen>
   );

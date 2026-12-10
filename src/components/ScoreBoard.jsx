@@ -1,7 +1,8 @@
 import { useState, useRef, useLayoutEffect } from 'react';
 import { ArrowDownUp } from 'lucide-react';
 import PlayerCard from './PlayerCard.jsx';
-import { comparePlayers } from '../rules/index.js';
+import { comparePlayers, getRule } from '../rules/index.js';
+import QuestionBar from './QuestionBar.jsx';
 
 function useFlipAnimation(containerRef, trigger) {
   const prevPositions = useRef({});
@@ -67,6 +68,9 @@ export default function ScoreBoard({ players, rule, questionNo, answeringId = nu
     ? [...players].sort((a, b) => comparePlayers(rule, a, b))
     : players;
 
+  // 問題番号の帯（白）の上に載るときと、帯が無いときで地の色を変える
+  const onBand = Boolean(getRule(rule.id).usesQuestions);
+
   const handleSortToggle = () => {
     // FLIP - First: record current positions before state update
     capture();
@@ -75,9 +79,12 @@ export default function ScoreBoard({ players, rule, questionNo, answeringId = nu
 
   if (players.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center py-20 text-ink-dim rounded-2xl border border-dashed border-panel-edge">
-        <p className="text-lg font-medium">プレイヤーがいません</p>
-        <p data-share-hide className="text-sm mt-1">「プレイヤーを追加」ボタンから追加してください</p>
+      <div>
+        <QuestionBar rule={rule} players={players} questionNo={questionNo} dispatch={dispatch} />
+        <div className="flex flex-col items-center justify-center py-20 text-ink-dim rounded-2xl border border-dashed border-panel-edge">
+          <p className="text-lg font-medium">プレイヤーがいません</p>
+          <p data-share-hide className="text-sm mt-1">「プレイヤーを追加」ボタンから追加してください</p>
+        </div>
       </div>
     );
   }
@@ -114,20 +121,23 @@ export default function ScoreBoard({ players, rule, questionNo, answeringId = nu
 
   return (
     <div>
-      <div data-share-hide className="flex justify-end mb-3">
+      {/* 得点順は、問題番号とスルーの行の右に並べる（試合中に使う操作を得点板のすぐ上の1行にまとめる） */}
+      <QuestionBar rule={rule} players={players} questionNo={questionNo} dispatch={dispatch}>
         <button
+          type="button"
           onClick={handleSortToggle}
+          aria-pressed={sortedByScore}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-sm font-semibold transition-colors ${
             sortedByScore
               ? 'bg-lamp text-stage hover:bg-lamp/85'
-              : 'bg-panel text-ink-dim hover:text-ink hover:bg-panel-edge'
+              : onBand ? 'bg-panel-edge/60 text-ink hover:bg-panel-edge' : 'bg-panel text-ink hover:bg-panel-edge'
           }`}
           title={sortedByScore ? '元の順序に戻す' : '得点が高い順に並び替え'}
         >
           <ArrowDownUp size={15} />
           {sortedByScore ? '元の順序に戻す' : '得点順'}
         </button>
-      </div>
+      </QuestionBar>
 
       <div ref={gridRef} className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
         {displayPlayers.map((player, index) => {

@@ -26,13 +26,14 @@ export function isValidRoomId(id) {
   return typeof id === 'string' && ROOM_RE.test(id);
 }
 
-// ボード: 入れているか・部屋ID・誤答のあと
+// ボード: 入れているか・部屋ID・誤答のあと・パネルを開いているか
 export function loadBuzzerSettings() {
   const src = read(SETTINGS_KEY) ?? {};
   const settings = {
     enabled: src.enabled === true,
     roomId: isValidRoomId(src.roomId) ? src.roomId : randomId(22),
     mode: BUZZ_MODES.includes(src.mode) ? src.mode : 'endless',
+    panelOpen: src.panelOpen !== false,
   };
   if (settings.roomId !== src.roomId) write(SETTINGS_KEY, settings);
   return settings;

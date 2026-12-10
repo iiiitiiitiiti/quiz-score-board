@@ -61,6 +61,8 @@ function mountShareCopy(node) {
   const copy = node.cloneNode(true);
   copy.querySelectorAll('[data-share-hide]').forEach((el) => el.remove());
   copy.querySelectorAll('[data-share-only]').forEach((el) => { el.hidden = false; });
+  // 点が変わった直後に撮っても、ふくらむ途中の大きさで写らないようにする
+  copy.querySelectorAll('.score-pop').forEach((el) => el.classList.remove('score-pop'));
   // 並び替えのアニメーション中でも、動き終わった位置で撮る
   copy.querySelectorAll('[data-player-id]').forEach((el) => {
     el.style.transform = '';
