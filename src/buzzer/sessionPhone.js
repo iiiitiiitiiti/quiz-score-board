@@ -45,6 +45,7 @@ export function createPhoneSession({
     view: null,
     watch: null,
     remote: null, // 司会のリモコンの表示
+    hostAsk: false, // 今の司会に交代を頼んで、許可を待っている
     rtt: null,
     notice: null, // sent / stale / unconfirmed / replaced
     pressedAt: 0,
@@ -85,7 +86,11 @@ export function createPhoneSession({
   }
 
   function sendHello() {
-    if (!s.role) return; // 押すか観戦かを選ぶまでは名乗らない
+    // 押すか観戦かを選ぶまでは名乗らない。司会の交代を頼んでいるときだけは頼みを送り直す
+    if (!s.role) {
+      if (s.hostAsk) send(msg('hello', { clientId, role: 'host', ask: true }));
+      return;
+    }
     send(msg('hello', { clientId, role: s.role, binding: s.role === 'player' ? s.binding : null }));
   }
 
@@ -166,6 +171,19 @@ export function createPhoneSession({
         onSave({ role: s.role, binding: null });
         set({ binding: null, notice: 'replaced' });
         break;
+      case 'hostGranted':
+        // 交代を許可された（または司会がいなくなった）。司会のリモコンになる
+        onSave({ role: 'host', binding: null });
+        freshRemote = true;
+        set({ role: 'host', binding: null, hostAsk: false, remote: null, error: null, notice: null });
+        break;
+      case 'hostMoved':
+        // 司会をほかのスマホに渡した。観戦に移る
+        onSave({ role: 'viewer', binding: null });
+        pending = null;
+        freshWatch = true;
+        set({ role: 'viewer', remote: null, notice: null, error: 'hostMoved' });
+        break;
       case 'kicked':
         stop(m.code === 'full' ? 'full' : 'byHost');
         break;
@@ -174,8 +192,9 @@ export function createPhoneSession({
         else if (m.code === 'hostTaken') {
           // ほかのスマホが司会をしている。役割を選び直してもらう
           onSave({ role: null, binding: null });
-          set({ role: null, remote: null, error: m.code });
-        } else set({ error: m.code });
+          set({ role: null, remote: null, hostAsk: false, error: m.code });
+        } else if (m.code === 'hostDenied') set({ hostAsk: false, error: m.code });
+        else set({ error: m.code });
         break;
       default:
         break;
@@ -285,8 +304,21 @@ export function createPhoneSession({
     },
     setRole(role) {
       onSave({ role, binding: role === 'player' ? s.binding : null });
-      set({ role, error: null });
+      set({ role, hostAsk: false, error: null });
       sendHello();
+    },
+    // 今の司会に交代を頼む。許可されると hostGranted が届く
+    askHost() {
+      if (s.link !== 'open' || s.role) return false;
+      set({ hostAsk: true, error: null });
+      sendHello();
+      return true;
+    },
+    // 司会が交代の頼みに答える
+    answerAsk(askClientId, allow) {
+      if (s.link !== 'open' || s.role !== 'host') return false;
+      send(msg('handover', { clientId: askClientId, allow }));
+      return true;
     },
     select(binding) {
       onSave({ role: s.role, binding });

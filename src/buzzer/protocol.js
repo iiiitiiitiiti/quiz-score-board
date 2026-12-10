@@ -41,7 +41,8 @@ export function checkFromPhone(m) {
   if (m.v !== PROTOCOL_VERSION) return 'version';
   switch (m.t) {
     case 'hello':
-      if (m.role === 'host') return isStr(m.clientId, 64) ? m : null;
+      // ask: 司会がもういるときに、今の司会へ交代を頼む
+      if (m.role === 'host') return isStr(m.clientId, 64) && (m.ask == null || typeof m.ask === 'boolean') ? m : null;
       return isStr(m.clientId, 64) && (m.role === 'player' || m.role === 'viewer') && isValidBinding(m.binding) ? m : null;
     case 'select':
       // binding が null なら選び直し（未選択に戻す）
@@ -55,6 +56,9 @@ export function checkFromPhone(m) {
       return HOST_OPS.includes(m.op) && isInt(m.seq) && isStr(m.boot, 64) && typeof m.boardBoot === 'string'
         && isInt(m.epoch) && isInt(m.stamp) && (m.target == null || isStr(m.target)) && (m.seen == null || isStr(m.seen))
         ? m : null;
+    // 司会が交代の頼みに答える。allow が true なら頼んだスマホへ司会を渡す
+    case 'handover':
+      return isStr(m.clientId, 64) && typeof m.allow === 'boolean' ? m : null;
     case 'ping':
       return isNum(m.sentAt) && (m.rtt == null || isNum(m.rtt)) ? m : null;
     default:

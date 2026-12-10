@@ -145,16 +145,30 @@ function RoleChooser({ session, s }) {
   return (
     <Center title="早押しに参加します">
       <div className="w-full max-w-sm flex flex-col gap-3">
-        {s.error === 'hostTaken' && <p className="text-sm font-bold text-ng">ほかのスマホが司会をしています</p>}
+        {(s.error === 'hostTaken' || s.error === 'hostDenied' || s.hostAsk) && (
+          <div className="rounded-2xl bg-panel border border-panel-edge p-4 flex flex-col gap-3">
+            <p className={`text-sm font-bold ${s.hostAsk ? 'text-ink-dim' : 'text-ng'}`}>
+              {s.hostAsk ? '今の司会の許可を待っています…' : s.error === 'hostDenied' ? '司会の交代を断られました' : 'ほかのスマホが司会をしています'}
+            </p>
+            {!s.hostAsk && (
+              <button type="button" onClick={() => session.askHost()} disabled={s.link !== 'open'} className="py-3 rounded-xl bg-lamp/15 text-lamp font-bold disabled:opacity-40">
+                司会の交代を頼む
+              </button>
+            )}
+          </div>
+        )}
         <button type="button" onClick={() => session.setRole('player')} className={`${BIG_BUTTON} bg-lamp text-stage`}>
           押す
         </button>
         <button type="button" onClick={() => session.setRole('viewer')} className={`${BIG_BUTTON} bg-panel border border-panel-edge`}>
           観戦
         </button>
-        <button type="button" onClick={() => session.setRole('host')} className="mt-2 py-3 rounded-xl text-base font-semibold text-ink-dim underline">
-          司会（○✕を付けるリモコン）
-        </button>
+        {/* 司会がいると分かったあとは、上の「司会の交代を頼む」から頼む */}
+        {!(s.error === 'hostTaken' || s.error === 'hostDenied' || s.hostAsk) && (
+          <button type="button" onClick={() => session.setRole('host')} className="mt-2 py-3 rounded-xl text-base font-semibold text-ink-dim underline">
+            司会（○✕を付けるリモコン）
+          </button>
+        )}
       </div>
     </Center>
   );
@@ -361,6 +375,7 @@ function Watch({ session, s }) {
           <p className="flex-1 min-w-0 text-lg font-bold truncate">{w?.title ?? ''}</p>
           {w?.question && <p className="text-lg font-black text-lamp">{w.question}</p>}
         </header>
+        {s.error === 'hostMoved' && <p className="text-sm font-bold text-lamp">司会をほかのスマホに渡しました</p>}
         <section aria-label="押した順" className="rounded-2xl bg-panel border border-panel-edge p-3">
           {w?.testing ? (
             <p className="text-ink-dim font-bold">接続テスト中</p>
@@ -420,6 +435,19 @@ function Remote({ session, s }) {
           {r?.questionNo != null && <span className="text-lg font-black text-lamp">第{r.questionNo}問</span>}
           {r?.testing && <span className="ml-auto text-xs font-bold text-ink-dim">接続テスト中</span>}
         </header>
+
+        {r?.ask && (
+          <section aria-live="polite" className="rounded-2xl border-2 border-lamp bg-lamp/10 p-4 flex flex-col gap-3">
+            <p className="font-bold">
+              ほかのスマホが司会の交代を頼んでいます{r.ask.count > 1 ? `（ほかに${r.ask.count - 1}台）` : ''}
+            </p>
+            <p className="text-sm text-ink-dim">渡すと、このスマホは観戦に移ります。</p>
+            <div className="grid grid-cols-2 gap-3">
+              <button type="button" onClick={() => session.answerAsk(r.ask.id, true)} disabled={s.link !== 'open'} className={`${REMOTE_BUTTON} h-12 bg-lamp text-stage`}>司会を渡す</button>
+              <button type="button" onClick={() => session.answerAsk(r.ask.id, false)} disabled={s.link !== 'open'} className={`${REMOTE_BUTTON} h-12 bg-panel border border-panel-edge`}>断る</button>
+            </div>
+          </section>
+        )}
 
         <section aria-live="polite" className={`rounded-2xl border-2 px-4 py-3 min-h-[5.5rem] flex items-center gap-3 ${r?.current ? 'border-ok bg-ok/10' : 'border-panel-edge bg-panel'}`}>
           {r?.current ? (

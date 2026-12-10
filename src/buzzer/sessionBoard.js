@@ -38,6 +38,8 @@ export function createBoardSession({
   const peerId = PEER_PREFIX + roomId;
   const conns = new Map(); // connId -> { clientId }
   const clients = new Map(); // clientId -> 子機の記録
+  // 司会の交代を頼んでいるスマホ。connId -> { clientId, connId }。頼んだ順に並ぶ。まだ clients には入れない
+  const asks = new Map();
   const listeners = new Set();
   let transport = null;
   let status = 'starting'; // starting / waitingId / idTaken / ready / signalingLost
@@ -194,6 +196,8 @@ export function createBoardSession({
       order: rows.map(({ n, name, gapMs, current: cur }) => ({ n, name, gapMs, current: cur })),
       questionNo: def.usesQuestions ? app.questionNo + 1 : null,
       question: q ? { no: q.no, question: q.question, answer: q.answer, note: q.note } : null,
+      // 交代を頼んでいるスマホ（いちばん先に頼んだ1台）と、頼んでいる台数
+      ask: asks.size > 0 ? { id: asks.values().next().value.clientId, count: asks.size } : null,
       // 押していない人にも○✕を付けられるよう、ボードのカードと同じ並びで全員を送る
       people: (app[poolKey(app.rule)] ?? []).map((p) => ({
         id: p.id,
@@ -273,20 +277,84 @@ export function createBoardSession({
   }
 
   // ---- 受け取る ----
+  function flushHosts() {
+    for (const c of clients.values()) if (c.role === 'host') flushClient(c);
+  }
+
+  function dropAsk(connId) {
+    if (!asks.delete(connId)) return;
+    flushHosts();
+  }
+
+  // 頼んでいたスマホに司会を渡す。つながっている前の司会は観戦に移し、切れた司会は外す
+  function grant(entry) {
+    asks.delete(entry.connId);
+    const conn = conns.get(entry.connId);
+    if (!conn) return false;
+    for (const x of [...clients.values()]) {
+      if (x.role !== 'host' || x.clientId === entry.clientId) continue;
+      if (x.connId != null) {
+        x.role = 'viewer';
+        x.lastView = null;
+        send(x.connId, msg('hostMoved'));
+        flushClient(x);
+      } else {
+        clients.delete(x.clientId);
+      }
+    }
+    send(entry.connId, msg('hostGranted'));
+    register(entry.connId, conn, { clientId: entry.clientId, role: 'host', binding: null });
+    return true;
+  }
+
+  // 司会がいなくなったら、頼んでいたスマホのうち先に頼んだ方へ渡す
+  function promoteWaiting() {
+    for (const entry of [...asks.values()]) {
+      if (grant(entry)) return;
+    }
+  }
+
+  // 司会の交代の頼みに答える
+  function answerAsk(c, m) {
+    const entry = [...asks.values()].find((a) => a.clientId === m.clientId);
+    if (entry && m.allow) {
+      grant(entry);
+    } else if (entry) {
+      asks.delete(entry.connId);
+      send(entry.connId, msg('error', { code: 'hostDenied' }));
+    }
+    c.lastView = null;
+    flushClient(c);
+    emit();
+  }
+
   function onHello(connId, conn, m) {
-    const now = clock.now();
+    // 名乗り直したら、前の頼みは取り下げたものとする
+    if (asks.has(connId)) dropAsk(connId);
     if (m.role === 'host') {
-      // 司会は1台だけ。つながっている司会がほかにいれば断り、子機には役割を選び直してもらう
+      // 司会は1台だけ。つながっている司会がほかにいれば、頼む（ask）なら今の司会の許可を待ち、頼まないなら断る
       // 切れたままの司会は外して、新しく選んだ子機に替える
       for (const x of [...clients.values()]) {
         if (x.role !== 'host' || x.clientId === m.clientId) continue;
         if (x.connId != null) {
-          send(connId, msg('error', { code: 'hostTaken' }));
+          if (m.ask) {
+            for (const [id, a] of asks) if (a.clientId === m.clientId) asks.delete(id);
+            asks.set(connId, { clientId: m.clientId, connId });
+            flushHosts();
+          } else {
+            send(connId, msg('error', { code: 'hostTaken' }));
+          }
           return;
         }
         clients.delete(x.clientId);
       }
+      if (m.ask) send(connId, msg('hostGranted'));
     }
+    register(connId, conn, m);
+  }
+
+  function register(connId, conn, m) {
+    const now = clock.now();
     let c = clients.get(m.clientId);
     const limit = m.role === 'viewer' ? maxViewers : m.role === 'host' ? MAX_HOSTS : maxPlayers;
     const others = [...clients.values()].filter((x) => x.clientId !== m.clientId && x.role === m.role && x.connId != null).length;
@@ -474,6 +542,11 @@ export function createBoardSession({
       onHello(connId, conn, m);
       return;
     }
+    // 交代の許可を待っているスマホにも返事をする（返事が無いとつなぎ直してしまうため）
+    if (m.t === 'ping' && asks.has(connId)) {
+      send(connId, msg('pong', { sentAt: m.sentAt }));
+      return;
+    }
     const c = conn.clientId ? clients.get(conn.clientId) : null;
     // 今も有効な接続からのものだけを受ける
     if (!c || c.connId !== connId) return;
@@ -493,6 +566,9 @@ export function createBoardSession({
       case 'cmd':
         if (c.role === 'host') command(c, m);
         break;
+      case 'handover':
+        if (c.role === 'host') answerAsk(c, m);
+        break;
       case 'ping': {
         send(connId, msg('pong', { sentAt: m.sentAt }));
         const rtt = m.rtt == null ? c.rtt : Math.round(m.rtt);
@@ -511,12 +587,14 @@ export function createBoardSession({
     if (t !== transport) return;
     const conn = conns.get(connId);
     conns.delete(connId);
+    dropAsk(connId);
     if (!conn?.clientId) return;
     const c = clients.get(conn.clientId);
     // 入れ替わったあとの古い接続の close では何もしない
     if (c && c.connId === connId) {
       c.connId = null;
       c.alive = false;
+      if (c.role === 'host') promoteWaiting();
       emit();
     }
   }
@@ -592,6 +670,7 @@ export function createBoardSession({
       closeLater(c.connId);
     }
     clients.delete(clientId);
+    if (c.role === 'host') promoteWaiting();
     emit();
   }
 

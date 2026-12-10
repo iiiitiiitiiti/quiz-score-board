@@ -219,10 +219,12 @@ function root(state, action) {
 | 親機→子機 | `ack` | seq・boot |
 | 親機→子機 | `stale` | 捨てた press の seq（あとに最新の `view` が続く） |
 | 親機→子機 | `pong` | 受けた時刻をそのまま返す |
-| 親機→子機 | `replaced` / `kicked` / `error` | 理由（`full`・`version`・`hostTaken`・`unknownBinding`・`nameTaken`・`slotFull` など） |
+| 子機→親機 | `handover` | 司会が交代の頼みに答える。clientId（頼んだ子機）・allow |
+| 親機→子機 | `hostGranted` / `hostMoved` | 司会になった・司会を渡して観戦になった |
+| 親機→子機 | `replaced` / `kicked` / `error` | 理由（`full`・`version`・`hostTaken`・`hostDenied`・`unknownBinding`・`nameTaken`・`slotFull` など） |
 | 両向き | `part` | 15,000 バイトを超えたメッセージを分けたもの（id・i・n・chunk）。受け手が組み立てる |
 
-- 司会（role `host`）: 参加用の QR の役割の選択で「司会」を選ぶと、hello の role を `host` にする（2026-12-10 に司会用の別 QR と合言葉をやめた）。司会は1台だけ。つながっている司会がほかにいれば、親機は `error`（`hostTaken`）を返して登録しない。子機は役割を未選択に戻し、選び直してもらう。切れたままの司会の記録は、新しい司会が来たときに消す
+- 司会（role `host`）: 参加用の QR の役割の選択で「司会」を選ぶと、hello の role を `host` にする（2026-12-10 に司会用の別 QR と合言葉をやめた）。司会は1台だけ。つながっている司会がほかにいれば、親機は `error`（`hostTaken`）を返して登録しない。子機は役割を未選択に戻し、選び直してもらう。切れたままの司会の記録は、新しい司会が来たときに消す。hello に `ask: true` を付けると、断らずに頼みとして `asks`（connId ごと・頼んだ順）に置き、司会の `remote` の `ask` に先頭の1台を載せる。司会が `handover` で許可したら前の司会を viewer に替えて `hostMoved` を送り、頼んだ子機に `hostGranted` を送ってから host として登録する。断ったら `hostDenied`。頼んだ子機の接続が切れるか名乗り直したら頼みを消す。司会の接続が切れるか外されたら、先に頼んだ子機を司会にする。頼んでいる子機はまだ登録していないが、ping には pong を返す（返さないと15秒でつなぎ直してしまう）
 - `cmd` の見張り: 親機は boardBoot・epoch・stamp（履歴が動くたびに増やす番号）と seen（見ていた答える番。誰もいなければ null）が今のものと一致したときだけ通す。○✕は target（付ける人）が無ければ通さず、付けるかは `canJudge` で決める。答える番でない人にも付けられる（全員の一覧から）。seen をスルーやリセットでも見るのは、誰も押していない画面からのスルーが、届く直前の押しを消さないようにするため。子機は返事（ack・stale）を待つあいだ次の cmd を送らない。違えば `stale` と最新の `remote` を返す。historyIndex で見ないのは、✕→元に戻す→やり直し→元に戻すで同じ値に戻り、遅れて届いた✕が通るため（試験で見つけた）。(clientId, boot, seq) で重複を捨て、つなぎ直したあとは送り直さない
 - `view` の binding は、子機が「一覧に無い」から加わったときに自分の binding を知るために使う（実装時に足した）。`select` の binding が null なら選び直し（未選択に戻す）
 - 親機は形の合わないメッセージを捨てる。名前は前後の空白を除いて30字まで。今の30字の制限は入力欄（`maxLength`）にしか無いので、親機で切る

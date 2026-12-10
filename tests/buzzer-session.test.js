@@ -609,3 +609,80 @@ test('司会は1台だけ。つながっている司会がいれば2台目は役
   assert.ok(h2.getState().remote);
   assert.equal(t.board.getInfo().clients.filter((c) => c.role === 'host').length, 1);
 });
+
+test('司会の交代は今の司会に頼み、許可されたら移る。前の司会は観戦になる', () => {
+  const t = setup();
+  const h1 = t.host({ clientId: 'host1' });
+  t.settle();
+  const h2 = t.host({ clientId: 'host2' });
+  t.settle();
+  assert.equal(h2.getState().error, 'hostTaken');
+  assert.equal(h2.askHost(), true);
+  t.settle();
+  assert.equal(h2.getState().hostAsk, true);
+  assert.equal(h2.getState().role, null);
+  assert.deepEqual(h1.getState().remote.ask, { id: 'host2', count: 1 });
+  // 待っているあいだも返事が届くので、つなぎ直さない
+  t.settle(20000);
+  assert.equal(h2.conns.length, 1);
+  assert.equal(h2.getState().hostAsk, true);
+  // 許可すると司会が移る
+  h1.answerAsk('host2', true);
+  t.settle();
+  assert.equal(h2.getState().role, 'host');
+  assert.equal(h2.getState().hostAsk, false);
+  assert.ok(h2.getState().remote);
+  assert.deepEqual(h2.saved.at(-1), { role: 'host', binding: null });
+  assert.equal(h1.getState().role, 'viewer');
+  assert.equal(h1.getState().error, 'hostMoved');
+  assert.ok(h1.getState().watch);
+  const hosts = t.board.getInfo().clients.filter((c) => c.role === 'host');
+  assert.deepEqual(hosts.map((c) => c.clientId), ['host2']);
+  // 新しい司会のリモコンで操作できる
+  assert.equal(h2.getState().remote.ask, null);
+  assert.equal(h2.command('reset'), true);
+});
+
+test('司会の交代を断ると、頼んだスマホは役割を選び直せる。押す側を選べば頼みは消える', () => {
+  const t = setup();
+  const h1 = t.host({ clientId: 'host1' });
+  t.settle();
+  const h2 = t.host({ clientId: 'host2' });
+  t.settle();
+  h2.askHost();
+  t.settle();
+  h1.answerAsk('host2', false);
+  t.settle();
+  assert.equal(h2.getState().error, 'hostDenied');
+  assert.equal(h2.getState().hostAsk, false);
+  assert.equal(h1.getState().remote.ask, null);
+  assert.equal(h1.getState().role, 'host');
+  // もう一度頼んでから押す側に変えると、司会のリモコンから頼みが消える
+  h2.askHost();
+  t.settle();
+  assert.ok(h1.getState().remote.ask);
+  h2.setRole('player');
+  t.settle();
+  assert.equal(h1.getState().remote.ask, null);
+  // 消えた頼みに許可しても何も起きない
+  h1.answerAsk('host2', true);
+  t.settle();
+  assert.equal(h1.getState().role, 'host');
+  assert.equal(h2.getState().role, 'player');
+});
+
+test('司会の交代を頼んでいるあいだに司会が切れたら、頼んだスマホが司会になる', () => {
+  const t = setup();
+  const h1 = t.host({ clientId: 'host1' });
+  t.settle();
+  const h2 = t.host({ clientId: 'host2' });
+  t.settle();
+  h2.askHost();
+  t.settle();
+  h1.destroy();
+  t.net.cut(lastConn(h1));
+  t.settle(500);
+  assert.equal(h2.getState().role, 'host');
+  assert.ok(h2.getState().remote);
+  assert.deepEqual(t.board.getInfo().clients.filter((c) => c.role === 'host').map((c) => c.clientId), ['host2']);
+});
