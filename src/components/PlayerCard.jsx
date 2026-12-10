@@ -157,7 +157,7 @@ function ScoreDisplay({ view }) {
   return (
     <p
       className="h-14 flex items-center text-5xl font-black tabular-nums text-lamp leading-none"
-      style={{ textShadow: '0 0 24px rgba(180, 83, 9, 0.25)' }}
+      style={{ textShadow: '0 0 24px rgba(66, 101, 121, 0.25)' }}
     >
       <Pop value={view.value} />
     </p>

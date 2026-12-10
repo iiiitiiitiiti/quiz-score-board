@@ -5,7 +5,7 @@
   --color-stage: #f1f5f9;
   --color-panel: #ffffff;
   --color-panel-edge: #e2e8f0;
-  --color-lamp: #b45309; /* 白い文字を載せても読める濃さ（明るさの比 4.5:1 以上）。2026-12-10 に #d97706 から濃くした */
+  --color-lamp: #426579; /* 目立たせる色。2026-12-10 にユーザーの指定でオレンジ（#d97706 → #b45309）から変えた。白い文字を載せたときの明るさの比は 5.69:1 */
   --color-ink: #1e293b;
   --color-ink-dim: #64748b;
   --color-ok: #059669;
@@ -63,7 +63,7 @@ body {
 }
 .buzz-button.tone-ranked {
   --face: var(--color-lamp);
-  --rim: #92400e;
+  --rim: #304957;
   --text: #ffffff;
 }
 .buzz-button.tone-flash {
