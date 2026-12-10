@@ -169,9 +169,17 @@ export function boardNote(rule, players) {
   return getRule(rule.id).boardNote?.(players, rule.params) ?? null;
 }
 
+// 得点板の上に別の段を作って移す人（通過クイズの通過席）。段の無いルールは null
+// label は段の名前、note は段の全員に同じこと（カードには書かず段に1回だけ出す）、rest は残りの人の段の名前
+export function topZone(rule) {
+  const z = getRule(rule.id).topZone;
+  if (!z) return null;
+  return { label: z.label, note: z.note, rest: z.rest, has: (p) => z.has(p, rule.params) };
+}
+
 // questionNo を渡すと、休み中の人に「休み あと○問」の札を足す
 export function playerView(rule, player, players, questionNo) {
-  const v = getRule(rule.id).view(player, rule.params, players);
+  const v = getRule(rule.id).view(player, rule.params, players, questionNo);
   const badges = [...(v.badges ?? [])];
   if (questionNo != null && isActive(player) && isResting(player, questionNo)) {
     const left = player.restUntil - (questionNo + 1);

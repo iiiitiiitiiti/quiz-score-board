@@ -1,4 +1,4 @@
-import { isActive, updatePlayer, outByWrong, FINISH_WON, FINISH_OUT } from './helpers.js';
+import { isActive, isResting, updatePlayer, outByWrong, FINISH_WON, FINISH_OUT } from './helpers.js';
 
 // 勝ち負けの決まっていない人を点の順に並べ、隣どうしの点差が gap 以上の所に線を引く。
 // 線より上の人数が残りの勝ち抜け枠以下ならその人たちが勝ち抜け、多ければ線より下の人が失格。
@@ -28,6 +28,26 @@ export function settleLines(players, params) {
   }
 }
 
+// 次の1問で誰かが○を取ったら決まること。人ごとに { selfWin, otherWin, out } を返す
+// selfWin: 自分の○で勝ち抜け／otherWin: ほかの人の○で勝ち抜け／out: 誰かの○で失格
+// 答えられる人（勝ち負けが決まっていない・休み中でない・ロックしていない）の○を1人ずつ試す
+export function nextCorrectFates(players, params, questionNo) {
+  const fates = new Map(players.map((p) => [p.id, { selfWin: false, otherWin: false, out: false }]));
+  const answerers = players.filter((p) => isActive(p) && !p.locked && (questionNo == null || !isResting(p, questionNo)));
+  for (const a of answerers) {
+    const after = settleLines(updatePlayer(players, a.id, (p) => ({ score: p.score + 1 })), params);
+    for (const p of after) {
+      const before = players.find((q) => q.id === p.id);
+      if (!isActive(before) || p.finish === before.finish) continue;
+      const f = fates.get(p.id);
+      if (p.finish === FINISH_OUT) f.out = true;
+      else if (p.id === a.id) f.selfWin = true;
+      else f.otherWin = true;
+    }
+  }
+  return fates;
+}
+
 // 勝抜杯の準決勝のルール
 export default {
   id: '3points-ahead',
@@ -51,11 +71,18 @@ export default {
   compare(a, b) {
     return b.score - a.score || a.wrong - b.wrong;
   },
-  view(p, params) {
+  view(p, params, players = [p], questionNo = null) {
+    // 次の1問の○で勝ち抜け・失格が決まる人に札を付ける
+    const badges = [];
+    const fate = isActive(p) ? nextCorrectFates(players, params, questionNo).get(p.id) : null;
+    if (fate?.selfWin) badges.push({ label: '○で勝ち抜け', tone: 'lamp' });
+    else if (fate?.otherWin) badges.push({ label: '他の○で勝ち抜け', tone: 'lamp' });
+    if (fate?.out) badges.push({ label: '失格の危機', tone: 'ng' });
     return {
       kind: 'number',
       value: p.score,
       sub: `✕ ${p.wrong}${params.maxWrong > 0 ? ` / ${params.maxWrong}` : ''}`,
+      badges,
       summary: `${p.score} 点  ✕ ${p.wrong}`,
     };
   },

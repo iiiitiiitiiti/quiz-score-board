@@ -26,7 +26,7 @@ export default {
       correctMax: params.target,
       wrongMax: null,
       // ✕の数で人ごとに違うので、次に誤答したら休む問題の数をカードに出す。勝ち抜けた人には出さない
-      sub: isActive(p) ? `誤答で ${p.wrong + 1}問休み` : null,
+      sub: isActive(p) ? `誤答で${p.wrong + 1}休` : null,
       summary: `○ ${p.correct}  ✕ ${p.wrong}`,
     };
   },

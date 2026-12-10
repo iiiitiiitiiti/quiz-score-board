@@ -37,7 +37,7 @@ export default {
       correctMax: params.target,
       wrongMax: params.maxWrong,
       // ○の数で人ごとに違うので、次に誤答したら付く✕の数をカードに出す。勝ち抜け・失格した人には出さない
-      sub: isActive(p) ? `誤答で ✕+${swedishPenalty(p.correct)}` : null,
+      sub: isActive(p) ? `誤答で${swedishPenalty(p.correct)}✕` : null,
       summary: `○ ${p.correct}  ✕ ${p.wrong}`,
     };
   },

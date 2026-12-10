@@ -116,8 +116,9 @@ function PlayerCardShell({ player, locked, finish, answering, order, badges, isS
         </p>
       )}
 
-      {/* 札: 勝ち抜け・失格とルールごとの状態（通過席など）。高さを固定してカードの段をそろえる */}
-      <div className="h-6 flex flex-wrap items-center justify-center gap-1">
+      {/* 札: 勝ち抜け・失格とルールごとの状態（阻止権・休みなど）。1行分の高さを空けてカードの段をそろえる
+          札が2行に折り返すとき（休みと 3 points ahead の札が重なるときなど）は、点の数字に重ならないよう伸ばす */}
+      <div className="min-h-6 flex flex-wrap items-center justify-center gap-1">
         {badges.map((b) => (
           <span key={b.label} className={`px-2 py-0.5 rounded-full border text-xs font-bold leading-none ${BADGE_TONES[b.tone] ?? BADGE_TONES.lamp}`}>
             {b.label}

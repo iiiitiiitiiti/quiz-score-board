@@ -23,7 +23,8 @@
 - 問題の数を使うルールは `usesQuestions: true` を持ち、画面に「第n問」とスルー（`QuestionBar`）が出る。`applyAnswer()` の result は `ANSWER_RESULTS`（correct / wrong / through / convert）。スルーは `playerId: null` で問題を1つ進め、換算（ルールの `convert()`）は問題を進めず休み中でもできる。休み中（`isResting`: `questionNo + 1 <= restUntil`）の○✕と、`params.limit`（問題数の上限）に達したあとの操作は全部受け付けない。ボタンの無効化も同じ条件にそろえる
 - チーム戦のルールでチームが1つも無いときは `withStarterTeams()`（`src/store/initialState.js`）が2チームを用意する。ルールを切り替えたときと、保存を読み込んだときに通す
 - チーム戦のルール（AQL）は `usesTeams: true` を持ち、○✕の対象が `state.players` ではなく `state.slots`（枠）になる。**○✕・undo・リセットを書くときは `poolKey(state.rule)` を通す**。チームと枠の増減は試合前だけ（`canEditTeams`）。設計は `docs/decisions/004_aql-team-slots.md`
-- `playerView()` に `questionNo` を渡すと「休み あと○問」の札が付く
+- `playerView()` に `questionNo` を渡すと「休み あと○問」の札が付く。ルールの `view()` にも4番目の引数で渡る（3 points ahead は休み中の人の○を試さない）
+- 通過クイズのように得点板の上に別の段を作るルールは `topZone`（段の名前・段の全員に同じ一言・残りの段の名前・段に入る条件）を持つ。ScoreBoard が段ごとに分けて描く。並べ替えの番号は段に関係なく `players` の中の位置で扱う
 - **カードの `sub`（点の下の1行）には、人によって違うことだけを書く。** 全員同じ文（「○点で勝ち抜け」など）は書かない（2026-12-10 のユーザーの決定）。全員に同じ試合の状態（round trip の前半・後半）は、ルールの `boardNote()` で得点板の上に1回だけ出す
 - `app/clear` は reducer の外（`createBoardStore()` の dispatch）で `clearStorage()` を呼んでいる。reducer に副作用を書かない
 - タイトル入力の Enter 確定は `e.nativeEvent.isComposing` チェック済み。**日本語 IME 変換確定の Enter を誤爆させない**ため、テキスト入力の keydown には必ずこのチェックを入れる

@@ -8,6 +8,7 @@ import {
   initialPlayFields,
   normalizeRule,
   playerView,
+  topZone,
 } from '../src/rules/index.js';
 
 function setup(id, names = ['A', 'B', 'C'], params = {}) {
@@ -94,7 +95,10 @@ test('通過クイズ（一般形）: 3点で通過席、通過席で○なら�
 
 test('通過クイズ（一般形）: 通過席以外の誰が○でも阻止。阻止した人も+1', () => {
   let g = play(setup('pass'), 'A:o', 'A:o', 'A:o');
-  assert.deepEqual(playerView(g.rule, get(g, 'A'), g.players).badges.map((b) => b.label), ['通過席']);
+  // 通過席の人は札ではなく上の段で見せる
+  assert.deepEqual(playerView(g.rule, get(g, 'A'), g.players).badges.map((b) => b.label), []);
+  assert.equal(topZone(g.rule).has(get(g, 'A')), true);
+  assert.equal(topZone(g.rule).has(get(g, 'B')), false);
   assert.deepEqual(playerView(g.rule, get(g, 'B'), g.players).badges.map((b) => b.label), ['阻止権']);
   g = play(g, 'B:o');
   assert.equal(get(g, 'A').score, 0);
@@ -361,11 +365,11 @@ test('Freeze10: ✕のたびに休みが1問・2問と増え、失格は無い�
 test('Freeze10: カードに、今誤答したら休む問題の数を出す。勝ち抜けた人には出さない', () => {
   const sub = (g, name) => playerView(g.rule, get(g, name), g.players).sub;
   let g = setup('freeze10');
-  assert.equal(sub(g, 'A'), '誤答で 1問休み');
+  assert.equal(sub(g, 'A'), '誤答で1休');
   g = play(g, 'A:x');
-  assert.equal(sub(g, 'A'), '誤答で 2問休み');
+  assert.equal(sub(g, 'A'), '誤答で2休');
   g = play(g, 'B:o', 'B:o', 'A:x');
-  assert.equal(sub(g, 'A'), '誤答で 3問休み');
+  assert.equal(sub(g, 'A'), '誤答で3休');
   const w = play(setup('freeze10', ['A']), ...Array(10).fill('A:o'));
   assert.equal(sub(w, 'A'), null);
 });
@@ -387,13 +391,13 @@ test('Swedish10: ✕の数は○の数で決まる（0→1・1〜2→2・3〜5�
 test('Swedish10: カードに、今誤答したら付く✕の数を出す。勝ち抜け・失格した人には出さない', () => {
   const sub = (g, name) => playerView(g.rule, get(g, name), g.players).sub;
   let g = setup('swedish10');
-  assert.equal(sub(g, 'A'), '誤答で ✕+1');
+  assert.equal(sub(g, 'A'), '誤答で1✕');
   g = play(g, 'A:o');
-  assert.equal(sub(g, 'A'), '誤答で ✕+2');
+  assert.equal(sub(g, 'A'), '誤答で2✕');
   g = play(g, 'A:o', 'A:o');
-  assert.equal(sub(g, 'A'), '誤答で ✕+3');
+  assert.equal(sub(g, 'A'), '誤答で3✕');
   g = play(g, 'A:o', 'A:o', 'A:o');
-  assert.equal(sub(g, 'A'), '誤答で ✕+4');
+  assert.equal(sub(g, 'A'), '誤答で4✕');
   const w = play(setup('swedish10', ['B']), ...Array(10).fill('B:o'));
   assert.equal(sub(w, 'B'), null);
 });
@@ -411,6 +415,24 @@ test('3 points ahead: 線より上が枠より多ければ、線より下が失�
   g = play(g, 'C:o');
   assert.deepEqual(['G', 'H', 'I'].map((id) => get(g, id).finish), ['out', 'out', 'out']);
   assert.deepEqual(['A', 'B', 'C', 'D', 'E', 'F'].map((id) => get(g, id).finish), Array(6).fill('none'));
+});
+
+test('3 points ahead: 次の○で決まる人に札を付ける（自分の○で勝ち抜け・他の○で勝ち抜け・失格の危機）', () => {
+  const labels = (g, name) => playerView(g.rule, get(g, name), g.players, g.questionNo).badges.map((b) => b.label);
+  // A3 B2 C0 D0・枠2: B の○で A と B が勝ち抜け、枠が埋まって C と D は失格
+  let g = play(setup('3points-ahead', ['A', 'B', 'C', 'D'], { winners: 2 }), 'A:o', 'B:o', 'A:o', 'B:o', 'A:o');
+  assert.deepEqual(labels(g, 'A'), ['他の○で勝ち抜け']);
+  assert.deepEqual(labels(g, 'B'), ['○で勝ち抜け']);
+  assert.deepEqual(labels(g, 'C'), ['失格の危機']);
+  // 休み中の人は次の問題に答えられないので、その人の○では決まらない
+  g = play(g, 'B:x');
+  assert.deepEqual(labels(g, 'A'), []);
+  assert.deepEqual(labels(g, 'B'), ['休み あと3問']);
+  // B3 A2 C0・枠1: A の○で A と B が並び、線より上が枠より多いので C が失格
+  g = play(setup('3points-ahead', ['A', 'B', 'C'], { winners: 1 }), 'A:o', 'B:o', 'A:o', 'B:o', 'B:o');
+  assert.deepEqual(labels(g, 'A'), []);
+  assert.deepEqual(labels(g, 'B'), []);
+  assert.deepEqual(labels(g, 'C'), ['失格の危機']);
 });
 
 test('3 points ahead: ✕はほかに残っている人数だけ休み、5回で失格。残りが枠以下なら全員勝ち抜け', () => {

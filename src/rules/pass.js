@@ -85,9 +85,10 @@ export default {
   compare(a, b) {
     return b.score - a.score || a.wrong - b.wrong;
   },
+  // 通過席の人は得点板の上の段へ移す。段にいること自体が通過席の印なので、カードに札は付けない
+  topZone: { label: '通過席', note: '次の○で勝ち抜け', rest: '一般席', has: inPassSeat },
   view(p, params, players) {
     const badges = [];
-    if (inPassSeat(p, params)) badges.push({ label: '通過席', tone: 'lamp' });
     if (canBlock(p, players, params)) badges.push({ label: '阻止権', tone: 'ok' });
     return {
       kind: 'number',

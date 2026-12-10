@@ -1,36 +1,36 @@
 import { useState, useRef, useLayoutEffect } from 'react';
 import { ArrowDownUp } from 'lucide-react';
 import PlayerCard from './PlayerCard.jsx';
-import { comparePlayers, getRule } from '../rules/index.js';
+import { comparePlayers, getRule, topZone } from '../rules/index.js';
 import QuestionBar from './QuestionBar.jsx';
 
-function useFlipAnimation(containerRef, trigger) {
-  const prevPositions = useRef({});
+// 並びが変わったら、カードを前の位置から今の位置へ滑らせる（FLIP）
+// layoutKey が変わったときだけ動かす。位置は毎回の描画のあとに覚えておく（外から変わる段の移りにも効くように）
+// 位置は箱の左上からの距離で持つ（ページを巻いても、上の段の高さが変わってもずれない）
+function useFlipAnimation(containerRef, layoutKey) {
+  const last = useRef({ key: layoutKey, pos: {} });
 
-  const capture = () => {
-    const cards = containerRef.current?.querySelectorAll('[data-player-id]') ?? [];
-    prevPositions.current = Object.fromEntries(
-      [...cards].map((card) => {
-        const rect = card.getBoundingClientRect();
-        return [card.dataset.playerId, { x: rect.left, y: rect.top }];
-      })
-    );
-  };
-
-  // FLIP - Last → Invert → Play
   useLayoutEffect(() => {
-    if (!containerRef.current || Object.keys(prevPositions.current).length === 0) return;
+    const box = containerRef.current;
+    if (!box) return;
+    const base = box.getBoundingClientRect();
+    const cards = [...box.querySelectorAll('[data-player-id]')];
+    const pos = {};
+    for (const card of cards) {
+      const r = card.getBoundingClientRect();
+      pos[card.dataset.playerId] = { x: r.left - base.left, y: r.top - base.top };
+    }
+    const prev = last.current;
+    last.current = { key: layoutKey, pos };
+    if (prev.key === layoutKey) return;
 
-    const cards = containerRef.current.querySelectorAll('[data-player-id]');
-    cards.forEach((card) => {
+    for (const card of cards) {
       const id = card.dataset.playerId;
-      const old = prevPositions.current[id];
-      if (!old) return;
-
-      const newRect = card.getBoundingClientRect();
-      const dx = old.x - newRect.left;
-      const dy = old.y - newRect.top;
-      if (dx === 0 && dy === 0) return;
+      const old = prev.pos[id];
+      if (!old) continue;
+      const dx = old.x - pos[id].x;
+      const dy = old.y - pos[id].y;
+      if (dx === 0 && dy === 0) continue;
 
       // Invert: instantly move back to old position
       card.style.transform = `translate(${dx}px, ${dy}px)`;
@@ -48,32 +48,38 @@ function useFlipAnimation(containerRef, trigger) {
           );
         });
       });
-    });
-
-    prevPositions.current = {};
-  }, [trigger]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  return { capture };
+    }
+  });
 }
 
 export default function ScoreBoard({ players, rule, questionNo, answeringId = null, buzzOrder = null, dispatch, onWinner }) {
   const dragFromRef = useRef(null);
   const [dragFrom, setDragFrom] = useState(null);
   const [insertAt, setInsertAt] = useState(null);
+  // 挿入位置の縦線を出すカードと側。段があると players の隣が別の段にいることがあるので、番号とは別に持つ
+  const [line, setLine] = useState(null);
   const [sortedByScore, setSortedByScore] = useState(false);
-  const gridRef = useRef(null);
-  const { capture } = useFlipAnimation(gridRef, sortedByScore);
+  const boardRef = useRef(null);
 
   const displayPlayers = sortedByScore
     ? [...players].sort((a, b) => comparePlayers(rule, a, b))
     : players;
 
+  // 通過席のような上の段があるルールでは、段ごとに分けて並べる。並べ替えの番号はいつも players の中の位置で扱う
+  const zone = topZone(rule);
+  const groups = zone
+    ? [
+      { key: 'top', label: zone.label, note: zone.note, list: displayPlayers.filter(zone.has) },
+      { key: 'rest', label: zone.rest, note: null, list: displayPlayers.filter((p) => !zone.has(p)) },
+    ]
+    : [{ key: 'all', label: null, note: null, list: displayPlayers }];
+  const indexById = new Map(players.map((p, i) => [p.id, i]));
+  useFlipAnimation(boardRef, `${sortedByScore}|${zone ? groups[0].list.map((p) => p.id).join(',') : ''}`);
+
   // 問題番号の帯（白）の上に載るときと、帯が無いときで地の色を変える
   const onBand = Boolean(getRule(rule.id).usesQuestions);
 
   const handleSortToggle = () => {
-    // FLIP - First: record current positions before state update
-    capture();
     setSortedByScore((v) => !v);
   };
 
@@ -94,12 +100,13 @@ export default function ScoreBoard({ players, rule, questionNo, answeringId = nu
     setDragFrom(index);
   };
 
-  const handleDragOver = (e, index) => {
+  const handleDragOver = (e, index, id) => {
     e.preventDefault();
     if (dragFromRef.current === null) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const insertBefore = e.clientX < rect.left + rect.width / 2;
     setInsertAt(insertBefore ? index : index + 1);
+    setLine({ id, side: insertBefore ? 'left' : 'right' });
   };
 
   const handleDrop = () => {
@@ -111,12 +118,14 @@ export default function ScoreBoard({ players, rule, questionNo, answeringId = nu
     dragFromRef.current = null;
     setDragFrom(null);
     setInsertAt(null);
+    setLine(null);
   };
 
   const handleDragEnd = () => {
     dragFromRef.current = null;
     setDragFrom(null);
     setInsertAt(null);
+    setLine(null);
   };
 
   return (
@@ -139,42 +148,57 @@ export default function ScoreBoard({ players, rule, questionNo, answeringId = nu
         </button>
       </QuestionBar>
 
-      <div ref={gridRef} className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
-        {displayPlayers.map((player, index) => {
-          const isFirst = index === 0;
-          const isLast = index === displayPlayers.length - 1;
-          const showLeftLine = !sortedByScore && insertAt === index;
-          const showRightLine = !sortedByScore && insertAt === displayPlayers.length && isLast;
+      <div ref={boardRef}>
+        {groups.map((g) => (
+          <section
+            key={g.key}
+            className={zone ? `rounded-2xl border-2 p-3 ${g.key === 'top' ? 'mb-4 border-lamp/50 bg-lamp/5' : 'border-transparent'}` : ''}
+          >
+            {g.label && (
+              <p className="mb-3 flex items-baseline gap-2">
+                <span className={`text-base font-bold ${g.key === 'top' ? 'text-lamp' : 'text-ink-dim'}`}>{g.label}</span>
+                {g.note && <span className="text-sm text-ink-dim">{g.note}</span>}
+              </p>
+            )}
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+              {g.list.map((player, at) => {
+                const index = indexById.get(player.id);
+                const showLeftLine = !sortedByScore && line?.id === player.id && line.side === 'left';
+                const showRightLine = !sortedByScore && line?.id === player.id && line.side === 'right';
 
-          return (
-            <div
-              key={player.id}
-              data-player-id={player.id}
-              draggable={!sortedByScore}
-              onDragStart={!sortedByScore ? () => handleDragStart(index) : undefined}
-              onDragOver={!sortedByScore ? (e) => handleDragOver(e, index) : undefined}
-              onDrop={!sortedByScore ? handleDrop : undefined}
-              onDragEnd={!sortedByScore ? handleDragEnd : undefined}
-              className={`relative rounded-2xl transition-opacity ${
-                !sortedByScore ? 'cursor-grab active:cursor-grabbing' : ''
-              } ${dragFrom === index ? 'opacity-40' : ''}`}
-            >
-              {/* 挿入位置の縦線: カードとカードの間のgap中央に配置 */}
-              {showLeftLine && (
-                <div
-                  className="absolute top-0 h-full w-0.5 bg-lamp rounded-full z-30 pointer-events-none"
-                  style={{ left: isFirst ? 2 : -9 }}
-                />
-              )}
-              {showRightLine && (
-                <div
-                  className="absolute top-0 right-0.5 h-full w-0.5 bg-lamp rounded-full z-30 pointer-events-none"
-                />
-              )}
-              <PlayerCard player={player} players={players} rule={rule} questionNo={questionNo} answering={player.id === answeringId} order={buzzOrder?.[player.id] ?? null} dispatch={dispatch} isSorting={sortedByScore} onWinner={() => onWinner(player)} />
+                return (
+                  <div
+                    key={player.id}
+                    data-player-id={player.id}
+                    draggable={!sortedByScore}
+                    onDragStart={!sortedByScore ? () => handleDragStart(index) : undefined}
+                    onDragOver={!sortedByScore ? (e) => handleDragOver(e, index, player.id) : undefined}
+                    onDrop={!sortedByScore ? handleDrop : undefined}
+                    onDragEnd={!sortedByScore ? handleDragEnd : undefined}
+                    className={`relative rounded-2xl transition-opacity ${
+                      !sortedByScore ? 'cursor-grab active:cursor-grabbing' : ''
+                    } ${dragFrom === index ? 'opacity-40' : ''}`}
+                  >
+                    {/* 挿入位置の縦線: カードとカードの間のgap中央に配置 */}
+                    {showLeftLine && (
+                      <div
+                        className="absolute top-0 h-full w-0.5 bg-lamp rounded-full z-30 pointer-events-none"
+                        style={{ left: at === 0 ? 2 : -9 }}
+                      />
+                    )}
+                    {showRightLine && (
+                      <div
+                        className="absolute top-0 h-full w-0.5 bg-lamp rounded-full z-30 pointer-events-none"
+                        style={{ right: at === g.list.length - 1 ? 2 : -9 }}
+                      />
+                    )}
+                    <PlayerCard player={player} players={players} rule={rule} questionNo={questionNo} answering={player.id === answeringId} order={buzzOrder?.[player.id] ?? null} dispatch={dispatch} isSorting={sortedByScore} onWinner={() => onWinner(player)} />
+                  </div>
+                );
+              })}
             </div>
-          );
-        })}
+          </section>
+        ))}
       </div>
     </div>
   );
