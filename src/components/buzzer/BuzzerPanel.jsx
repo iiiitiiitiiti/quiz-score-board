@@ -137,7 +137,7 @@ export default function BuzzerPanel({ runtime, roomId, hostKey, onRegenerateHost
           <ChevronDown size={16} className={`shrink-0 text-ink-dim transition-transform duration-300 ${open ? '' : '-rotate-90'}`} />
           <Smartphone size={16} className="shrink-0 text-lamp" />
           <span className="font-bold text-ink whitespace-nowrap">スマホ早押し</span>
-          <span className="text-sm text-ink-dim whitespace-nowrap">押す人 {players.filter((c) => c.connected).length}台・見るだけ {viewers.filter((c) => c.connected).length}台{hostOn ? '・司会あり' : ''}</span>
+          <span className="text-sm text-ink-dim whitespace-nowrap">押す人 {players.filter((c) => c.connected).length}台・観戦 {viewers.filter((c) => c.connected).length}台{hostOn ? '・司会あり' : ''}</span>
           {buzz.testing && <span className="px-2 py-0.5 rounded-full border border-lamp/40 bg-lamp/15 text-xs font-bold text-lamp whitespace-nowrap">接続テスト中</span>}
           {statusText && <span className="text-xs font-bold text-ng truncate">{statusText}</span>}
         </button>

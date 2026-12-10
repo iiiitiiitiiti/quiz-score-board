@@ -50,10 +50,10 @@ export function checkFromPhone(m) {
       return typeof m.name === 'string' && (m.teamId == null || isStr(m.teamId)) ? m : null;
     case 'press':
       return isInt(m.seq) && isStr(m.boot, 64) && typeof m.boardBoot === 'string' && isInt(m.epoch) ? m : null;
-    // 司会のリモコンの操作。見ていた画面の印（boardBoot・epoch・stamp・target）を一緒に送る
+    // 司会のリモコンの操作。見ていた画面の印（boardBoot・epoch・stamp・seen＝見ていた答える番）を一緒に送る。○✕は target に付ける人
     case 'cmd':
       return HOST_OPS.includes(m.op) && isInt(m.seq) && isStr(m.boot, 64) && typeof m.boardBoot === 'string'
-        && isInt(m.epoch) && isInt(m.stamp) && (m.target == null || isStr(m.target))
+        && isInt(m.epoch) && isInt(m.stamp) && (m.target == null || isStr(m.target)) && (m.seen == null || isStr(m.seen))
         ? m : null;
     case 'ping':
       return isNum(m.sentAt) && (m.rtt == null || isNum(m.rtt)) ? m : null;

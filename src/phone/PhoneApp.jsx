@@ -65,7 +65,7 @@ const ERROR_TEXT = {
 };
 
 const STOP_TEXT = {
-  full: '満員です。押す人は15台、見るだけの人は10台までです',
+  full: '満員です。押す人は15台、観戦の人は10台までです',
   byHost: 'ボードから外されました',
   version: 'ページを再読み込みしてください',
   badKey: '司会用のリンクが古くなっています。ボードの司会用 QR を読み直してください',
@@ -162,7 +162,7 @@ function RoleChooser({ session }) {
           押す
         </button>
         <button type="button" onClick={() => session.setRole('viewer')} className={`${BIG_BUTTON} bg-panel border border-panel-edge`}>
-          見るだけ
+          観戦
         </button>
       </div>
     </Center>
@@ -264,7 +264,7 @@ function Join({ session, s }) {
         {s.notice === 'replaced' && <p className="text-sm font-bold text-ng">別のスマホが同じ名前を選びました。選び直してください</p>}
         {error && <p className="text-sm font-bold text-ng">{error}</p>}
         {body}
-        <button type="button" onClick={() => session.setRole('viewer')} className="mt-auto text-sm text-ink-dim underline">見るだけにする</button>
+        <button type="button" onClick={() => session.setRole('viewer')} className="mt-auto text-sm text-ink-dim underline">観戦にする</button>
       </div>
     </Screen>
   );
@@ -416,7 +416,7 @@ function Remote({ session, s }) {
   const r = s.remote;
   // 返事を待っているあいだは押せない
   const open = s.link === 'open' && r != null && s.notice !== 'sent';
-  const cmd = (op) => session.command(op);
+  const cmd = (op, targetId) => session.command(op, targetId);
   const others = r?.order.filter((o) => !o.current) ?? [];
   return (
     <Screen>
@@ -454,7 +454,7 @@ function Remote({ session, s }) {
             {r?.labels.wrong ?? '✕'}
           </button>
           <button type="button" onClick={() => cmd('through')} disabled={!open || !r.canThrough} className={`${REMOTE_BUTTON} h-14 bg-panel border border-panel-edge text-lg`}>スルー</button>
-          <button type="button" onClick={() => cmd('reset')} disabled={!open} className={`${REMOTE_BUTTON} h-14 bg-panel border border-panel-edge text-lg`}>押した順をリセット</button>
+          <button type="button" onClick={() => cmd('reset')} disabled={!open} className={`${REMOTE_BUTTON} h-14 bg-panel border border-panel-edge text-lg`}>リセット</button>
           <button type="button" onClick={() => cmd('undo')} disabled={!open || !r.canUndo} className={`${REMOTE_BUTTON} h-12 bg-panel border border-panel-edge text-base text-ink-dim`}>元に戻す</button>
           <button type="button" onClick={() => cmd('redo')} disabled={!open || !r.canRedo} className={`${REMOTE_BUTTON} h-12 bg-panel border border-panel-edge text-base text-ink-dim`}>やり直し</button>
         </div>
@@ -467,6 +467,22 @@ function Remote({ session, s }) {
             <p className="text-lg leading-relaxed whitespace-pre-wrap">{r.question.question}</p>
             <p className="text-xl font-black text-ok whitespace-pre-wrap">{r.question.answer}</p>
             {r.question.note && <p className="text-sm text-ink-dim whitespace-pre-wrap">{r.question.note}</p>}
+          </section>
+        )}
+
+        {r && r.people.length > 0 && (
+          <section className="flex flex-col gap-1">
+            <h2 className="text-xs font-bold text-ink-dim">全員</h2>
+            <ul className="flex flex-col divide-y divide-panel-edge rounded-2xl bg-panel border border-panel-edge">
+              {r.people.map((p) => (
+                <li key={p.id} className={`flex items-center gap-2 px-3 py-2 ${r.current?.targetId === p.id ? 'bg-ok/10' : ''}`}>
+                  <span className="flex-1 min-w-0 font-semibold break-words">{p.name}</span>
+                  <span className="text-sm font-bold text-lamp tabular-nums whitespace-nowrap">{p.score}</span>
+                  <button type="button" onClick={() => cmd('correct', p.id)} disabled={!open || !p.canJudge} aria-label={`${p.name}に${r.labels.correct}`} className={`${REMOTE_BUTTON} h-11 w-12 bg-ok/15 text-ok text-xl`}>{r.labels.correct}</button>
+                  <button type="button" onClick={() => cmd('wrong', p.id)} disabled={!open || !p.canJudge} aria-label={`${p.name}に${r.labels.wrong}`} className={`${REMOTE_BUTTON} h-11 w-12 bg-ng/15 text-ng text-xl`}>{r.labels.wrong}</button>
+                </li>
+              ))}
+            </ul>
           </section>
         )}
       </div>

@@ -62,7 +62,7 @@ flowchart LR
 | `src/store/root.js` | `appReducer` を包む root reducer |
 | `src/store/store.js` | React の外の store（`getState`・`dispatch`・`subscribe`） |
 | `src/components/buzzer/*` | パネル（QR・司会用 QR・一覧・設定・接続テスト・スルーとリセット）・押した順の札・切り替えの確認・キーボード |
-| `src/phone/*` | 子機の画面（参加・押す・見るだけ） |
+| `src/phone/*` | 子機の画面（参加・押す・観戦） |
 | `src/main.jsx` | `?join=` があれば子機の画面だけを動的 import で載せる。`App` は載せない |
 
 ## 3層の通信
@@ -195,7 +195,7 @@ function root(state, action) {
 | `canPress(app, buzz, targetId)` | `canJudge` に加えて `wrongOut` に入っている | スマホのボタン・答える番の選び直し |
 
 - カードの○✕は `canPress` を使わない。誤答済みの人にも司会は○✕を付け直せる
-- `isSlotLocked` は `wrong >= 2` を見るだけなので、`usesTeams` で囲まないと個人戦の人を止めてしまう
+- `isSlotLocked` は `wrong >= 2` を観戦なので、`usesTeams` で囲まないと個人戦の人を止めてしまう
 - 換算ボタンは今の `convertDisabled`（休み中でも換算できる）のまま残し、`canJudge` に置き換えない
 - `canJudge` は今の `PlayerCard.jsx`・`TeamBoard.jsx` の無効化と同じ結果になる（足した `isDecided`・`hasNoSlots`・`isResting` は相手側で常に偽）。カードもこれを使う形に置き換える
 - 性質テストを2つ置く。全ルールで「`canJudge` が null の人への ✕ と ○ は `applyAnswer()` が null を返さない」。全状態で「今のカードの disabled と `canJudge` が一致する」
@@ -210,12 +210,12 @@ function root(state, action) {
 | 子機→親機 | `select` | binding（個人戦は playerId、AQL は slotId と名前） |
 | 子機→親機 | `addName` | 名前・（AQL なら）teamId |
 | 子機→親機 | `press` | seq・boot・boardBoot・epoch |
-| 子機→親機 | `cmd` | 司会のリモコンの操作。op（correct / wrong / through / reset / undo / redo）・seq・boot・boardBoot・epoch・stamp・target |
+| 子機→親機 | `cmd` | 司会のリモコンの操作。op（correct / wrong / through / reset / undo / redo）・seq・boot・boardBoot・epoch・stamp・seen（見ていた答える番）・target（○✕を付ける人） |
 | 子機→親機 | `ping` | 子機の送った時刻・前回測った往復の遅さ |
 | 親機→子機 | `roster` | 選べる人（個人戦）かチームと名前（AQL） |
 | 親機→子機 | `view` | boardBoot・rev・epoch・自分の名前と点数と binding・状態（押せる / 1番 / n番 +ms / 押せない理由 / テスト中） |
-| 親機→子機 | `watch` | rev・全員の点数と順位・問題番号・押した順（見るだけの子機） |
-| 親機→子機 | `remote` | rev・boardBoot・epoch・stamp・答える番の人・押した順・○✕の文字・押せるボタン・問題番号・表示中の問題（司会の子機） |
+| 親機→子機 | `watch` | rev・全員の点数と順位・問題番号・押した順（観戦の子機） |
+| 親機→子機 | `remote` | rev・boardBoot・epoch・stamp・答える番の人・押した順・○✕の文字・押せるボタン・問題番号・表示中の問題・全員の名前と点数と○✕を付けられるか（司会の子機） |
 | 親機→子機 | `ack` | seq・boot |
 | 親機→子機 | `stale` | 捨てた press の seq（あとに最新の `view` が続く） |
 | 親機→子機 | `pong` | 受けた時刻をそのまま返す |
@@ -223,11 +223,11 @@ function root(state, action) {
 | 両向き | `part` | 15,000 バイトを超えたメッセージを分けたもの（id・i・n・chunk）。受け手が組み立てる |
 
 - 司会（role `host`）: 合言葉 hostKey はボードの設定（`quiz-scoreboard:buzzer:v1`）に部屋IDと別に持ち、司会用の URL `?join=部屋ID#host=合言葉` の # の後ろに載せる（サーバーへ送られない）。合言葉が違えば `kicked`（`badKey`）で、子機はつなぎ直さずに止まる。司会は1台だけで、合言葉の合う2台目が来たら前の司会に `kicked`（`hostReplaced`）を送って外す。外した clientId は覚えておき、その子機が自動でつなぎ直しても断る。hello の `takeover` が true（ページを開いた直後と「もう一度つなぐ」）のときだけ入れ替える（知らせが届かず眠っていた前の司会が、起きて今の司会を追い出さないように）。合言葉は App の state から `setHostKey` で親機に渡す。子機は司会の clientId を `部屋ID#host` の欄に別に持ち、同じブラウザの押す人と入れ替わり合わない
-- `cmd` の見張り: 親機は boardBoot・epoch・stamp（履歴が動くたびに増やす番号）と target（見ていた答える番。誰もいなければ null）が今のものと一致したときだけ通す。○✕は target が null なら通さない。target をスルーやリセットでも見るのは、誰も押していない画面からのスルーが、届く直前の押しを消さないようにするため。子機は返事（ack・stale）を待つあいだ次の cmd を送らない。違えば `stale` と最新の `remote` を返す。historyIndex で見ないのは、✕→元に戻す→やり直し→元に戻すで同じ値に戻り、遅れて届いた✕が通るため（試験で見つけた）。(clientId, boot, seq) で重複を捨て、つなぎ直したあとは送り直さない
+- `cmd` の見張り: 親機は boardBoot・epoch・stamp（履歴が動くたびに増やす番号）と seen（見ていた答える番。誰もいなければ null）が今のものと一致したときだけ通す。○✕は target（付ける人）が無ければ通さず、付けるかは `canJudge` で決める。答える番でない人にも付けられる（全員の一覧から）。seen をスルーやリセットでも見るのは、誰も押していない画面からのスルーが、届く直前の押しを消さないようにするため。子機は返事（ack・stale）を待つあいだ次の cmd を送らない。違えば `stale` と最新の `remote` を返す。historyIndex で見ないのは、✕→元に戻す→やり直し→元に戻すで同じ値に戻り、遅れて届いた✕が通るため（試験で見つけた）。(clientId, boot, seq) で重複を捨て、つなぎ直したあとは送り直さない
 - `view` の binding は、子機が「一覧に無い」から加わったときに自分の binding を知るために使う（実装時に足した）。`select` の binding が null なら選び直し（未選択に戻す）
 - 親機は形の合わないメッセージを捨てる。名前は前後の空白を除いて30字まで。今の30字の制限は入力欄（`maxLength`）にしか無いので、親機で切る
 - `addName` の結果は reducer を通したあとの state で判定し、加わらなかったら理由を返す。今の reducer は重複や満員を黙って捨てる。AQL の `member/add` は同じ枠の同名を断らず、満員でも state の参照が変わる。なので成否は「対象の枠の members に目的の名前が1つ増えたか」で見る
-- 定員は押す人15台・見るだけ10台。超えたら `full`
+- 定員は押す人15台・観戦10台。超えたら `full`
 
 ## 人との結びつけ（binding）
 

@@ -614,3 +614,20 @@ test('入れ替えの知らせが届かず眠っていた前の司会は、つ�
   assert.equal(h1.getState().link, 'open');
   assert.equal(h2.getState().stopReason, 'hostReplaced');
 });
+
+test('司会は押していない人にも全員の一覧から○✕を付けられる', () => {
+  const t = setup();
+  const h = t.host();
+  t.settle();
+  const r = h.getState().remote;
+  assert.deepEqual(r.people.map((p) => p.name), ['A', 'B', 'C']);
+  assert.equal(r.people.every((p) => p.canJudge), true);
+  h.command('correct', t.pid('B'));
+  t.settle();
+  assert.equal(t.store.getState().app.players.find((p) => p.name === 'B').correct, 1);
+  assert.equal(h.getState().remote.people.find((p) => p.name === 'B').score, '○1 ✕0');
+  // 答える番がいなくても、一覧を見ずに○だけを送ることはできない
+  assert.equal(h.command('correct'), true);
+  t.settle();
+  assert.equal(t.store.getState().app.players.find((p) => p.name === 'B').correct, 1);
+});

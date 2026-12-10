@@ -3,7 +3,7 @@
 import { getRule, poolKey, playerView, comparePlayers, questionLimit, isOver } from '../rules/index.js';
 import { teamResults } from '../rules/aql.js';
 import { canPress, canJudge, reasonText, findTarget } from './eligibility.js';
-import { orderRows } from './logic.js';
+import { orderRows, targetName } from './logic.js';
 import { throughAction, canThrough } from './actions.js';
 import {
   msg, checkFromPhone, cleanName, splitMessage, PEER_PREFIX, MAX_PLAYERS, MAX_VIEWERS, MAX_HOSTS,
@@ -101,7 +101,7 @@ export function createBoardSession({
   }
 
   function displayName(c) {
-    if (c.role === 'viewer') return '見るだけ';
+    if (c.role === 'viewer') return '観戦';
     if (c.role === 'host') return '司会';
     const targetId = resolveBinding(c.binding);
     if (!targetId) return '';
@@ -198,6 +198,13 @@ export function createBoardSession({
       order: rows.map(({ n, name, gapMs, current: cur }) => ({ n, name, gapMs, current: cur })),
       questionNo: def.usesQuestions ? app.questionNo + 1 : null,
       question: q ? { no: q.no, question: q.question, answer: q.answer, note: q.note } : null,
+      // 押していない人にも○✕を付けられるよう、ボードのカードと同じ並びで全員を送る
+      people: (app[poolKey(app.rule)] ?? []).map((p) => ({
+        id: p.id,
+        name: targetName(app, p),
+        score: scoreText(app, p),
+        canJudge: canJudge(app, p.id) == null,
+      })),
     });
   }
 
@@ -446,9 +453,9 @@ export function createBoardSession({
 
     const { app, buzz } = state();
     const judging = m.op === 'correct' || m.op === 'wrong';
-    // 答える番もどの操作でも見る（誰も押していない画面のスルーが、届く直前の押しを消さないように）
+    // 見ていた答える番もどの操作でも見る（誰も押していない画面のスルーが、届く直前の押しを消さないように）
     const same = m.boardBoot === buzz.boardBoot && m.epoch === buzz.epoch && m.stamp === stamp
-      && (m.target ?? null) === (buzz.current ?? null) && (!judging || m.target != null);
+      && (m.seen ?? null) === (buzz.current ?? null) && (!judging || m.target != null);
     if (!same) {
       send(c.connId, msg('stale', { seq: m.seq, boot: m.boot }));
       c.lastView = null;

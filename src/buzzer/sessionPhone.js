@@ -86,7 +86,7 @@ export function createPhoneSession({
   }
 
   function sendHello() {
-    if (!s.role) return; // 押すか見るだけかを選ぶまでは名乗らない
+    if (!s.role) return; // 押すか観戦かを選ぶまでは名乗らない
     if (s.role === 'host') {
       send(msg('hello', { clientId, role: 'host', hostKey, takeover }));
       takeover = false;
@@ -263,14 +263,16 @@ export function createPhoneSession({
       return true;
     },
     // 司会のリモコンの操作。見ていた画面の印を一緒に送り、親機で今の状態と違えば捨ててもらう
-    command(op) {
+    // ○✕の target は省けば答える番の人。一覧から選んだ人に付けるときは渡す
+    command(op, targetId = null) {
       const r = s.remote;
       // 返事を待っているあいだは次を送らない（二度押しで2回目だけが取り消されるのを防ぐ）
       if (s.link !== 'open' || !r || s.role !== 'host' || pending) return false;
       seq++;
       pending = { seq };
-      const target = r.current?.targetId ?? null;
-      send(msg('cmd', { op, seq, boot, boardBoot: r.boardBoot, epoch: r.epoch, stamp: r.stamp, target }));
+      const seen = r.current?.targetId ?? null;
+      const target = op === 'correct' || op === 'wrong' ? targetId ?? seen : null;
+      send(msg('cmd', { op, seq, boot, boardBoot: r.boardBoot, epoch: r.epoch, stamp: r.stamp, seen, target }));
       set({ notice: 'sent' });
       const mine = seq;
       if (ackTimer != null) clock.clearTimeout(ackTimer);
