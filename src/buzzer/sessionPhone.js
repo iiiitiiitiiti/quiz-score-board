@@ -280,7 +280,7 @@ export function createPhoneSession({
       return true;
     },
     // 司会のリモコンの操作。見ていた画面の印を一緒に送り、親機で今の状態と違えば捨ててもらう
-    // ○✕の target は省けば答える番の人。一覧から選んだ人に付けるときは渡す
+    // ○✕の target は省けば答える番の人。一覧から選んだ人に付けるときは渡す。換算は必ず一覧の人を渡す
     command(op, targetId = null) {
       const r = s.remote;
       // 返事を待っているあいだは次を送らない（二度押しで2回目だけが取り消されるのを防ぐ）
@@ -288,7 +288,7 @@ export function createPhoneSession({
       seq++;
       pending = { seq };
       const seen = r.current?.targetId ?? null;
-      const target = op === 'correct' || op === 'wrong' ? targetId ?? seen : null;
+      const target = op === 'correct' || op === 'wrong' ? targetId ?? seen : op === 'convert' ? targetId : null;
       send(msg('cmd', { op, seq, boot, boardBoot: r.boardBoot, epoch: r.epoch, stamp: r.stamp, seen, target }));
       set({ notice: 'sent' });
       const mine = seq;

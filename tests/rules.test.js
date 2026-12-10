@@ -230,6 +230,8 @@ test('m○n休: ✕の問題とその後の n 問は休み。休みが明けた�
   // 第1問で A が✕ → 第1〜4問は答えられない
   let g = play(setup('m-rest', ['A', 'B'], { rest: 3 }), 'A:x');
   assert.equal(get(g, 'A').restUntil, 4);
+  // 毎回同じ問題数の設定では全員同じなので、カードには書かない
+  assert.equal(playerView(g.rule, get(g, 'A'), g.players).sub, null);
   assert.ok(rejected(g, 'A:o'));
   assert.deepEqual(badges(g, 'A'), ['休み あと3問']);
   g = play(g, 'B:o', 'T');
@@ -245,6 +247,9 @@ test('m○n休: ✕の問題とその後の n 問は休み。休みが明けた�
 test('m○n休: 休みを増やす設定では1回目1問・2回目2問。○m個で勝ち抜け、誤答の上限で失格', () => {
   let g = play(setup('m-rest', ['A', 'B'], { m: 2, restStyle: 'grow', maxWrong: 2 }), 'A:x');
   assert.equal(get(g, 'A').restUntil, 2);
+  // 休みが増える設定では、次に誤答したら休む問題の数をカードに出す。次の誤答で失格になる人は「誤答で失格」
+  assert.equal(playerView(g.rule, get(g, 'A'), g.players).sub, '誤答で失格');
+  assert.equal(playerView(g.rule, get(g, 'B'), g.players).sub, '誤答で1休');
   g = play(g, 'T', 'T', 'A:x');
   assert.equal(get(g, 'A').restUntil, 5);
   assert.equal(get(g, 'A').finish, 'out');
@@ -281,8 +286,10 @@ test('10hits: 連答2で+1・3で+2。ほかの人の○で連答が0に戻り�
   let g = play(setup('10hits', ['A', 'B']), 'A:o', 'A:o', 'A:o');
   assert.equal(get(g, 'A').streak, 3);
   assert.equal(get(g, 'A').score, 3);
-  assert.equal(playerView(g.rule, get(g, 'A'), g.players).sub, '連答 3');
+  // 次に誤答したら休む問題の数も出す（誤答のたびに1問ずつ増える）
+  assert.equal(playerView(g.rule, get(g, 'A'), g.players).sub, '連答 3・誤答で1休');
   g = play(g, 'B:x', 'T', 'A:o');
+  assert.equal(playerView(g.rule, get(g, 'B'), g.players).sub, '連答 0・誤答で2休');
   assert.equal(get(g, 'A').streak, 4);
   assert.equal(get(g, 'A').score, 6);
   g = play(g, 'B:o');

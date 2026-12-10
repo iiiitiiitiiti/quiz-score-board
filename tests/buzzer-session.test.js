@@ -583,6 +583,88 @@ test('司会は押していない人にも全員の一覧から○✕を付け�
   assert.equal(t.store.getState().app.players.find((p) => p.name === 'B').correct, 1);
 });
 
+test('押す画面と司会のリモコンに、ボードのカードと同じ札と1行が届く', () => {
+  const t = setup({ ruleId: 'pass' });
+  const a = t.phone();
+  const h = t.host();
+  t.settle();
+  t.bind(a, 'A');
+  t.settle();
+  assert.deepEqual(a.getState().view.me.badges, []);
+  for (let i = 0; i < 3; i++) h.command('correct', t.pid('A')) && t.settle();
+  // A が通過席に上がると、ほかの人に阻止権の札が付く
+  const people = h.getState().remote.people;
+  assert.deepEqual(people.find((p) => p.name === 'B').badges.map((b) => b.label), ['阻止権']);
+  // ボードでは上の段へ移す通過席の人は、スマホでは札で見せる
+  assert.deepEqual(people.find((p) => p.name === 'A').badges.map((b) => b.label), ['通過席']);
+  assert.deepEqual(a.getState().view.me.badges.map((b) => b.label), ['通過席']);
+  // 通過席で○なら勝ち抜け。押す画面にも「1抜け」が届く
+  h.command('correct', t.pid('A'));
+  t.settle();
+  assert.deepEqual(a.getState().view.me.badges.map((b) => b.label), ['1抜け']);
+  assert.deepEqual(h.getState().remote.people.find((p) => p.name === 'A').badges.map((b) => b.label), ['1抜け']);
+});
+
+test('押す画面に、今誤答したら付く数（点の下の1行）が届く', () => {
+  const t = setup({ ruleId: 'swedish10' });
+  const a = t.phone();
+  t.settle();
+  t.bind(a, 'A');
+  t.settle();
+  assert.equal(a.getState().view.me.sub, '誤答で1✕');
+  t.store.dispatch({ type: 'answer/record', payload: { playerId: t.pid('A'), result: 'correct' } });
+  t.settle();
+  assert.equal(a.getState().view.me.sub, '誤答で2✕');
+});
+
+test('司会のリモコンに、元に戻せる直前の操作が届く', () => {
+  const t = setup({ ruleId: 'freeze10' });
+  const h = t.host();
+  t.settle();
+  assert.equal(h.getState().remote.last, null);
+  h.command('wrong', t.pid('B'));
+  t.settle();
+  assert.deepEqual(h.getState().remote.last, { result: 'wrong', name: 'B' });
+  h.command('through');
+  t.settle();
+  assert.deepEqual(h.getState().remote.last, { result: 'through', name: '' });
+  h.command('undo');
+  t.settle();
+  assert.deepEqual(h.getState().remote.last, { result: 'wrong', name: 'B' });
+  h.command('undo');
+  t.settle();
+  assert.equal(h.getState().remote.last, null);
+});
+
+test('司会はポイント換算の換算もリモコンからできる。ためた○が無い人の換算は受け付けない', () => {
+  const t = setup({ ruleId: 'point-convert' });
+  const h = t.host();
+  t.settle();
+  assert.equal(h.getState().remote.hasConvert, true);
+  assert.equal(h.getState().remote.people.every((p) => !p.canConvert), true);
+  h.command('correct', t.pid('A'));
+  t.settle();
+  h.command('correct', t.pid('A'));
+  t.settle();
+  assert.equal(h.getState().remote.people.find((p) => p.name === 'A').canConvert, true);
+  h.command('convert', t.pid('A'));
+  t.settle();
+  assert.equal(t.store.getState().app.players.find((p) => p.name === 'A').score, 4);
+  assert.deepEqual(h.getState().remote.last, { result: 'convert', name: 'A' });
+  // ためた○が無い人と、人を決めない換算は何も変えない
+  h.command('convert', t.pid('B'));
+  t.settle();
+  h.command('convert');
+  t.settle();
+  assert.equal(t.store.getState().app.players.find((p) => p.name === 'B').score, 0);
+  assert.equal(t.store.getState().app.history.length, 3);
+  // 換算の無いルールでは出さない
+  const u = setup();
+  const h2 = u.host();
+  u.settle();
+  assert.equal(h2.getState().remote.hasConvert, false);
+});
+
 test('司会は1台だけ。つながっている司会がいれば2台目は役割を選び直す。切れた司会の席は空く', () => {
   const t = setup();
   const h1 = t.host({ clientId: 'host1' });
@@ -608,6 +690,29 @@ test('司会は1台だけ。つながっている司会がいれば2台目は役
   assert.equal(h2.getState().role, 'host');
   assert.ok(h2.getState().remote);
   assert.equal(t.board.getInfo().clients.filter((c) => c.role === 'host').length, 1);
+});
+
+test('観戦のスマホが司会を選んでも、司会がいれば選び直しになる。頼んで許可されれば司会になる', () => {
+  const t = setup();
+  const h1 = t.host({ clientId: 'host1' });
+  const v = t.phone({ clientId: 'v1', role: 'viewer' });
+  t.settle();
+  assert.ok(v.getState().watch);
+  // 観戦の画面の「司会にする」
+  v.setRole('host');
+  t.settle();
+  assert.equal(v.getState().role, null);
+  assert.equal(v.getState().error, 'hostTaken');
+  assert.equal(v.getState().link, 'open');
+  assert.deepEqual(t.board.getInfo().clients.filter((c) => c.role === 'host').map((c) => c.clientId), ['host1']);
+  assert.equal(v.askHost(), true);
+  t.settle();
+  h1.answerAsk('v1', true);
+  t.settle();
+  assert.equal(v.getState().role, 'host');
+  assert.ok(v.getState().remote);
+  assert.deepEqual(t.board.getInfo().clients.filter((c) => c.role === 'host').map((c) => c.clientId), ['v1']);
+  assert.equal(h1.getState().role, 'viewer');
 });
 
 test('司会の交代は今の司会に頼み、許可されたら移る。前の司会は観戦になる', () => {

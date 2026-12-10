@@ -1,4 +1,12 @@
-import { updatePlayer, finishWhere, outByWrong, FINISH_WON } from './helpers.js';
+import { updatePlayer, finishWhere, outByWrong, isActive, FINISH_WON } from './helpers.js';
+
+// 次に誤答したらどうなるか。人ごとに違うときだけ出す
+// 次の誤答で失格になる人は「誤答で失格」。休みが増える設定では休む問題の数（毎回同じ設定では全員同じなので出さない）
+function nextWrongText(p, params) {
+  if (!isActive(p)) return null;
+  if (params.maxWrong > 0 && p.wrong + 1 >= params.maxWrong) return '誤答で失格';
+  return params.restStyle === 'grow' ? `誤答で${p.wrong + 1}休` : null;
+}
 
 export default {
   id: 'm-rest',
@@ -43,6 +51,7 @@ export default {
       wrong: p.wrong,
       correctMax: params.m,
       wrongMax: params.maxWrong > 0 ? params.maxWrong : null,
+      sub: nextWrongText(p, params),
       summary: `○ ${p.correct}  ✕ ${p.wrong}`,
     };
   },

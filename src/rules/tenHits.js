@@ -1,4 +1,4 @@
-import { finishWhere, FINISH_WON } from './helpers.js';
+import { finishWhere, isActive, FINISH_WON } from './helpers.js';
 
 // 連答は1人しか持てない。ほかの人が○を取るとその人の連答は0に戻る（✕やスルーでは戻らない）
 export default {
@@ -34,6 +34,8 @@ export default {
     return b.score - a.score || b.streak - a.streak;
   },
   view(p) {
-    return { kind: 'number', value: p.score, sub: `連答 ${p.streak}`, summary: `${p.score} 点` };
+    // 休みは誤答のたびに1問ずつ増えて人ごとに違うので、次に誤答したら休む問題の数も出す
+    const sub = isActive(p) ? `連答 ${p.streak}・誤答で${p.wrong + 1}休` : `連答 ${p.streak}`;
+    return { kind: 'number', value: p.score, sub, summary: `${p.score} 点` };
   },
 };

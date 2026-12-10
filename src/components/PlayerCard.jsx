@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { Coins, Lock, LockOpen, Trash2, Trophy } from 'lucide-react';
 import Tooltip from './Tooltip.jsx';
-import { getRule, playerView, isOver, FINISH_WON, FINISH_OUT } from '../rules/index.js';
+import { getRule, playerView, FINISH_WON, FINISH_OUT } from '../rules/index.js';
 import BuzzOrderBadge from './buzzer/BuzzOrderBadge.jsx';
 import Pop from './Pop.jsx';
-import { canJudge } from '../buzzer/eligibility.js';
+import { canJudge, canConvert } from '../buzzer/eligibility.js';
 
 const BADGE_TONES = {
   lamp: 'bg-lamp/15 text-lamp border-lamp/40',
@@ -170,10 +170,8 @@ export default function PlayerCard({ player, players, rule, questionNo, answerin
   const def = getRule(rule.id);
   const view = playerView(rule, player, players, questionNo);
   // 勝ち負けの決まった人は reducer でも受け付けない。ボタンも止めて見た目で分かるようにする
-  const finished = player.finish === FINISH_WON || player.finish === FINISH_OUT;
-  // 問題数の上限に達したら全員止める。休み中は○✕だけ止め、換算はできる
-  const over = isOver(rule, questionNo);
-  const convertDisabled = locked || finished || over || player.stock <= 0;
+  // 問題数の上限に達したら全員止める。休み中は○✕だけ止め、換算はできる（条件は eligibility.js にまとめてある）
+  const convertDisabled = canConvert({ rule, players, questionNo }, player.id) != null;
   const disabled = canJudge({ rule, players, questionNo }, player.id) != null;
 
   const finishBadge =

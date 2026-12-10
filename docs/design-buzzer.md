@@ -210,12 +210,12 @@ function root(state, action) {
 | 子機→親機 | `select` | binding（個人戦は playerId、AQL は slotId と名前） |
 | 子機→親機 | `addName` | 名前・（AQL なら）teamId |
 | 子機→親機 | `press` | seq・boot・boardBoot・epoch |
-| 子機→親機 | `cmd` | 司会のリモコンの操作。op（correct / wrong / through / reset / undo / redo）・seq・boot・boardBoot・epoch・stamp・seen（見ていた答える番）・target（○✕を付ける人） |
+| 子機→親機 | `cmd` | 司会のリモコンの操作。op（correct / wrong / convert / through / reset / undo / redo）・seq・boot・boardBoot・epoch・stamp・seen（見ていた答える番）・target（○✕を付ける人） |
 | 子機→親機 | `ping` | 子機の送った時刻・前回測った往復の遅さ |
 | 親機→子機 | `roster` | 選べる人（個人戦）かチームと名前（AQL） |
-| 親機→子機 | `view` | boardBoot・rev・epoch・自分の名前と点数と binding・状態（押せる / 1番 / n番 +ms / 押せない理由 / テスト中） |
+| 親機→子機 | `view` | boardBoot・rev・epoch・自分の名前と点数と binding と札（badges）と1行（sub）・状態（押せる / 1番 / n番 +ms / 押せない理由 / テスト中） |
 | 親機→子機 | `watch` | rev・全員の点数と順位・問題番号・押した順（観戦の子機） |
-| 親機→子機 | `remote` | rev・boardBoot・epoch・stamp・答える番の人・押した順・○✕の文字・押せるボタン・問題番号・表示中の問題・全員の名前と点数と○✕を付けられるか（司会の子機） |
+| 親機→子機 | `remote` | rev・boardBoot・epoch・stamp・答える番の人・押した順・○✕の文字・押せるボタン・問題番号・表示中の問題・直前の操作（last）・換算のあるルールか（hasConvert）・全員の名前と点数と札と1行と○✕や換算を付けられるか（司会の子機） |
 | 親機→子機 | `ack` | seq・boot |
 | 親機→子機 | `stale` | 捨てた press の seq（あとに最新の `view` が続く） |
 | 親機→子機 | `pong` | 受けた時刻をそのまま返す |
@@ -226,6 +226,7 @@ function root(state, action) {
 
 - 司会（role `host`）: 参加用の QR の役割の選択で「司会」を選ぶと、hello の role を `host` にする（2026-12-10 に司会用の別 QR と合言葉をやめた）。司会は1台だけ。つながっている司会がほかにいれば、親機は `error`（`hostTaken`）を返して登録しない。子機は役割を未選択に戻し、選び直してもらう。切れたままの司会の記録は、新しい司会が来たときに消す。hello に `ask: true` を付けると、断らずに頼みとして `asks`（connId ごと・頼んだ順）に置き、司会の `remote` の `ask` に先頭の1台を載せる。司会が `handover` で許可したら前の司会を viewer に替えて `hostMoved` を送り、頼んだ子機に `hostGranted` を送ってから host として登録する。断ったら `hostDenied`。頼んだ子機の接続が切れるか名乗り直したら頼みを消す。司会の接続が切れるか外されたら、先に頼んだ子機を司会にする。頼んでいる子機はまだ登録していないが、ping には pong を返す（返さないと15秒でつなぎ直してしまう）
 - `cmd` の見張り: 親機は boardBoot・epoch・stamp（履歴が動くたびに増やす番号）と seen（見ていた答える番。誰もいなければ null）が今のものと一致したときだけ通す。○✕は target（付ける人）が無ければ通さず、付けるかは `canJudge` で決める。答える番でない人にも付けられる（全員の一覧から）。seen をスルーやリセットでも見るのは、誰も押していない画面からのスルーが、届く直前の押しを消さないようにするため。子機は返事（ack・stale）を待つあいだ次の cmd を送らない。違えば `stale` と最新の `remote` を返す。historyIndex で見ないのは、✕→元に戻す→やり直し→元に戻すで同じ値に戻り、遅れて届いた✕が通るため（試験で見つけた）。(clientId, boot, seq) で重複を捨て、つなぎ直したあとは送り直さない
+- 札と1行は `personState()`（`logic.js`）が作る。ボードのカードと同じ `playerView()` の結果に、勝ち抜け・失格・ロック中・解答権なし・上の段の名前（通過席）を札として足す。直前の操作は `lastAction()` が履歴の今の位置から作る。`cmd` の convert は target が要り、付けるかは `canConvert`（`eligibility.js`）で決める。カードの換算ボタンも同じ関数を使う
 - `view` の binding は、子機が「一覧に無い」から加わったときに自分の binding を知るために使う（実装時に足した）。`select` の binding が null なら選び直し（未選択に戻す）
 - 親機は形の合わないメッセージを捨てる。名前は前後の空白を除いて30字まで。今の30字の制限は入力欄（`maxLength`）にしか無いので、親機で切る
 - `addName` の結果は reducer を通したあとの state で判定し、加わらなかったら理由を返す。今の reducer は重複や満員を黙って捨てる。AQL の `member/add` は同じ枠の同名を断らず、満員でも state の参照が変わる。なので成否は「対象の枠の members に目的の名前が1つ増えたか」で見る

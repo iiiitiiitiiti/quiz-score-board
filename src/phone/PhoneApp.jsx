@@ -127,6 +127,26 @@ const TEXT_LINK = 'px-3 py-3 rounded-lg text-sm text-ink-dim underline underline
 // 名前やチームを選ぶボタン
 const PICK_BUTTON = 'w-full py-3 px-2 rounded-xl bg-panel border border-panel-edge transition-colors active:bg-lamp/15 active:border-lamp';
 
+// ボードのカードと同じ札（通過席・休み・失格の危機 など）と、点の下の1行（誤答で3✕ など）
+const CHIP_TONES = {
+  lamp: 'bg-lamp/15 text-lamp border-lamp/40',
+  ok: 'bg-ok/15 text-ok border-ok/40',
+  ng: 'bg-ng/15 text-ng border-ng/40',
+  dim: 'bg-panel-edge/60 text-ink-dim border-panel-edge',
+};
+
+function StateLine({ badges = [], sub = null, className = '' }) {
+  if (badges.length === 0 && !sub) return null;
+  return (
+    <p className={`flex flex-wrap items-center gap-x-2 gap-y-1 ${className}`}>
+      {badges.map((b) => (
+        <span key={b.label} className={`px-2 py-1 rounded-full border text-xs font-bold leading-none whitespace-nowrap ${CHIP_TONES[b.tone] ?? CHIP_TONES.lamp}`}>{b.label}</span>
+      ))}
+      {sub && <span className="text-sm text-ink-dim tabular-nums">{sub}</span>}
+    </p>
+  );
+}
+
 function LinkBanner({ s }) {
   if (s.link === 'open') {
     return s.noReply ? <p className="px-4 py-2 bg-ng/15 text-ng text-sm font-bold text-center">ボードから返事がありません</p> : null;
@@ -323,11 +343,16 @@ function Buzzer({ session, s }) {
   };
 
   const me = s.view?.me;
+  // 下の大きな文字（押せない理由）に入っている札は、重なるので出さない（「休み あと2問」・チーム戦の「勝ち」など）
+  const chips = (me?.badges ?? []).filter((b) => !status.text.includes(b.label));
   return (
     <Screen>
       <LinkBanner s={s} />
-      <header className="flex items-center gap-3 px-4 pt-3">
-        <p className="flex-1 min-w-0 text-lg font-bold truncate">{me?.name ?? ''}</p>
+      <header className="flex items-start gap-3 px-4 pt-3">
+        <div className="flex-1 min-w-0">
+          <p className="text-lg font-bold truncate">{me?.name ?? ''}</p>
+          <StateLine badges={chips} sub={me?.sub} className="mt-1" />
+        </div>
         <p className="text-2xl font-black text-lamp tabular-nums">{me?.score ?? ''}</p>
       </header>
       <p className={`px-4 pt-2 pb-3 text-center text-2xl font-black min-h-[3.5rem] ${TONE[status.tone]}`} aria-live="assertive">
@@ -363,7 +388,8 @@ function Buzzer({ session, s }) {
       </div>
       <div className="relative flex items-center justify-between px-1 pb-1 text-sm text-ink-dim">
         <button type="button" onClick={() => session.unselect()} className={TEXT_LINK}>選び直す</button>
-        <span className="px-3 tabular-nums">{s.rtt != null ? `電波の遅さ ${s.rtt}ms` : ''}</span>
+        {/* つながっていないあいだの数字は古いので出さない */}
+        <span className="px-3 tabular-nums">{open && s.rtt != null ? `電波の遅さ ${s.rtt}ms` : ''}</span>
       </div>
     </Screen>
   );
@@ -415,10 +441,23 @@ function Watch({ session, s }) {
             </div>
           ))}
         </section>
-        <button type="button" onClick={() => session.setRole('player')} className={`${TEXT_LINK} mt-auto self-center`}>押す側にする</button>
+        {/* 司会をやめたスマホが司会に戻れるよう、ここからも司会を選べる。司会がほかにいれば交代を頼む画面になる */}
+        <div className="mt-auto flex flex-wrap justify-center gap-x-2">
+          <button type="button" onClick={() => session.setRole('player')} className={TEXT_LINK}>押す側にする</button>
+          <button type="button" onClick={() => session.setRole('host')} className={TEXT_LINK}>司会にする</button>
+        </div>
       </div>
     </Screen>
   );
+}
+
+// 元に戻せる直前の操作を1行にする（例: 「あおい に ○」）
+function lastText(last, labels) {
+  if (!last) return '';
+  if (last.result === 'through') return 'スルー';
+  if (last.result === 'convert') return last.name ? `${last.name} の換算` : '換算';
+  const mark = last.result === 'correct' ? labels.correct : labels.wrong;
+  return last.name ? `${last.name} に ${mark}` : mark;
 }
 
 const REMOTE_BUTTON = 'flex items-center justify-center gap-1.5 rounded-2xl font-bold transition-transform active:scale-95 disabled:opacity-40 disabled:active:scale-100';
@@ -430,6 +469,9 @@ function Remote({ session, s }) {
   const open = s.link === 'open' && r != null && s.notice !== 'sent';
   const cmd = (op, targetId) => session.command(op, targetId);
   const others = r?.order.filter((o) => !o.current) ?? [];
+  // 答える番の人の点と状態（通過席にいる・あと1つで失格 など）を、○✕を押す前に見られるようにする
+  const cur = r?.current ? r.people.find((p) => p.id === r.current.targetId) ?? null : null;
+  const last = r ? lastText(r.last, r.labels) : '';
   return (
     <Screen>
       <LinkBanner s={s} />
@@ -457,7 +499,11 @@ function Remote({ session, s }) {
           {r?.current ? (
             <>
               <span className="px-2 py-1 rounded-lg bg-ok text-white text-xl font-black tabular-nums">{ordinal(r.current.n)}</span>
-              <span className="flex-1 min-w-0 text-3xl font-black break-words">{r.current.name}</span>
+              <div className="flex-1 min-w-0">
+                <p className="text-3xl font-black break-words">{r.current.name}</p>
+                <StateLine badges={cur?.badges} sub={cur?.sub} className="mt-1" />
+              </div>
+              {cur && <span className="text-2xl font-black text-lamp tabular-nums whitespace-nowrap">{cur.score}</span>}
             </>
           ) : (
             <span className="text-lg font-bold text-ink-dim">{open ? 'まだ誰も押していません' : 'つながるのを待っています'}</span>
@@ -480,6 +526,10 @@ function Remote({ session, s }) {
           </button>
           <button type="button" onClick={() => cmd('through')} disabled={!open || !r.canThrough} className={`${REMOTE_BUTTON} h-14 bg-panel border border-panel-edge text-lg`}>スルー</button>
           <button type="button" onClick={() => cmd('reset')} disabled={!open} className={`${REMOTE_BUTTON} h-14 bg-panel border border-panel-edge text-lg`}>リセット</button>
+          {/* 今入った操作。押した○✕が誰に入ったかを確かめて、違えばすぐ下の「元に戻す」で戻せる */}
+          <p aria-live="polite" className="col-span-2 min-h-5 text-sm text-ink-dim">
+            {last && <>直前の操作 <span className="font-bold text-ink">{last}</span></>}
+          </p>
           <button type="button" onClick={() => cmd('undo')} disabled={!open || !r.canUndo} className={`${REMOTE_BUTTON} h-12 bg-panel border border-panel-edge text-base text-ink-dim`}>元に戻す</button>
           <button type="button" onClick={() => cmd('redo')} disabled={!open || !r.canRedo} className={`${REMOTE_BUTTON} h-12 bg-panel border border-panel-edge text-base text-ink-dim`}>やり直し</button>
         </div>
@@ -498,11 +548,17 @@ function Remote({ session, s }) {
         {r && r.people.length > 0 && (
           <section className="flex flex-col gap-1">
             <h2 className="text-xs font-bold text-ink-dim">全員</h2>
-            <ul className="flex flex-col divide-y divide-panel-edge rounded-2xl bg-panel border border-panel-edge">
+            <ul className="flex flex-col divide-y divide-panel-edge rounded-2xl bg-panel border border-panel-edge overflow-hidden">
               {r.people.map((p) => (
                 <li key={p.id} className={`flex items-center gap-2 px-3 py-2 ${r.current?.targetId === p.id ? 'bg-ok/10' : ''}`}>
-                  <span className="flex-1 min-w-0 font-semibold break-words">{p.name}</span>
+                  <div className="flex-1 min-w-0">
+                    <p className="font-semibold break-words">{p.name}</p>
+                    <StateLine badges={p.badges} sub={p.sub} className="mt-1" />
+                  </div>
                   <span className="text-sm font-bold text-lamp tabular-nums whitespace-nowrap">{p.score}</span>
+                  {r.hasConvert && (
+                    <button type="button" onClick={() => cmd('convert', p.id)} disabled={!open || !p.canConvert} aria-label={`${p.name}のためた○を点に換える`} className={`${REMOTE_BUTTON} h-11 px-2 bg-lamp/15 text-lamp text-sm whitespace-nowrap`}>換算</button>
+                  )}
                   <button type="button" onClick={() => cmd('correct', p.id)} disabled={!open || !p.canJudge} aria-label={`${p.name}に${r.labels.correct}`} className={`${REMOTE_BUTTON} h-11 w-12 bg-ok/15 text-ok text-xl`}>{r.labels.correct}</button>
                   <button type="button" onClick={() => cmd('wrong', p.id)} disabled={!open || !p.canJudge} aria-label={`${p.name}に${r.labels.wrong}`} className={`${REMOTE_BUTTON} h-11 w-12 bg-ng/15 text-ng text-xl`}>{r.labels.wrong}</button>
                 </li>

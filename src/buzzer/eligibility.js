@@ -31,6 +31,19 @@ export function canPress(app, buzz, targetId) {
   return null;
 }
 
+// ためた○を点に換えられるか（ポイント換算）。答えるわけではないので、休み中でもできる
+// カードの換算ボタンと司会のリモコンで使う
+export function canConvert(app, targetId) {
+  if (!getRule(app.rule.id).convert) return 'noConvert';
+  if (isOver(app.rule, app.questionNo)) return 'over';
+  const me = (app[poolKey(app.rule)] ?? []).find((p) => p.id === targetId);
+  if (!me) return 'missing';
+  if (me.locked) return 'locked';
+  if (!isActive(me)) return 'finished';
+  if (!(me.stock > 0)) return 'noStock';
+  return null;
+}
+
 // スマホに出す理由の文
 export function reasonText(reason, app, targetId) {
   switch (reason) {
@@ -41,6 +54,8 @@ export function reasonText(reason, app, targetId) {
     case 'locked': return 'ロック中';
     case 'finished': {
       const me = findTarget(app, targetId);
+      // チーム戦はボードの札（勝ち・敗退）と言葉をそろえる
+      if (getRule(app.rule.id).usesTeams) return me?.finish === 'won' ? 'チームの勝ち' : '敗退';
       return me?.finish === 'won' ? '勝ち抜けました' : '失格';
     }
     case 'resting': {

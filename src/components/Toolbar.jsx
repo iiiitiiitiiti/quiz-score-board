@@ -10,7 +10,14 @@ import RuleSettings from './RuleSettings.jsx';
 // 準備バー: 進行前のセットアップ操作（CSV・プレイヤー追加・ルール設定）をまとめる
 export default function Toolbar({ state, dispatch, buzzerOn = false, onBuzzer }) {
   const fileInputRef = useRef(null);
+  const ruleButtonRef = useRef(null);
   const [showRules, setShowRules] = useState(false);
+
+  // ルール設定を閉じたら、開いたボタンへフォーカスを戻す（キーボードで続けて操作できるように）
+  const closeRules = () => {
+    setShowRules(false);
+    ruleButtonRef.current?.focus();
+  };
 
   const handleImportClick = () => {
     fileInputRef.current.value = '';
@@ -80,6 +87,7 @@ export default function Toolbar({ state, dispatch, buzzerOn = false, onBuzzer })
       </button>
 
       <button
+        ref={ruleButtonRef}
         onClick={() => setShowRules((v) => !v)}
         aria-expanded={showRules}
         className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm font-semibold border transition-colors ${
@@ -98,7 +106,7 @@ export default function Toolbar({ state, dispatch, buzzerOn = false, onBuzzer })
           slots={state.slots}
           canSwitchFreely={canSwitchFreely}
           dispatch={dispatch}
-          onClose={() => setShowRules(false)}
+          onClose={closeRules}
         />
       )}
     </div>

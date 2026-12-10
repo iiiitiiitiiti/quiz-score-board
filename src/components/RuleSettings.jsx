@@ -38,6 +38,17 @@ export default function RuleSettings({ rule, teams, slots, canSwitchFreely, disp
     setDraft(toDraft(normalizeRule({ id: draft.id, params: preset.params })));
   };
 
+  // 今の入力がどのひな形と同じか（同じものを選ばれた状態で見せる）
+  const current = fromDraft(draft);
+  const isPresetOn = (preset) => sameRule(current, normalizeRule({ id: draft.id, params: preset.params }));
+
+  // Esc で閉じる（日本語入力の確定中は閉じない）
+  const handleKeyDown = (e) => {
+    if (e.key !== 'Escape' || e.nativeEvent.isComposing) return;
+    e.stopPropagation();
+    onClose();
+  };
+
   const handleSubmit = (e) => {
     e.preventDefault();
     const next = fromDraft(draft);
@@ -58,12 +69,15 @@ export default function RuleSettings({ rule, teams, slots, canSwitchFreely, disp
   return (
     <form
       onSubmit={handleSubmit}
+      onKeyDown={handleKeyDown}
       className="w-full rounded-2xl bg-panel border border-panel-edge shadow-md p-4 flex flex-col gap-3"
       aria-label="ルール設定"
     >
       <label className="flex flex-col gap-1 text-sm font-semibold text-ink">
         ルール
         <select
+          // 開いたらすぐキーボードで選べるように、ここへフォーカスを置く
+          autoFocus
           value={draft.id}
           onChange={(e) => handleRuleChange(e.target.value)}
           className="px-3 py-2 rounded-xl bg-panel border border-panel-edge text-ink text-sm focus:outline-none focus:ring-2 focus:ring-lamp max-w-xs"
@@ -79,16 +93,22 @@ export default function RuleSettings({ rule, teams, slots, canSwitchFreely, disp
       {def.presets && (
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm font-semibold text-ink">ひな形</span>
-          {def.presets.map((preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              onClick={() => handlePreset(preset)}
-              className="px-3 py-1.5 rounded-lg text-sm font-semibold bg-panel-edge/60 text-ink hover:bg-panel-edge transition-colors"
-            >
-              {preset.label}
-            </button>
-          ))}
+          {def.presets.map((preset) => {
+            const on = isPresetOn(preset);
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => handlePreset(preset)}
+                aria-pressed={on}
+                className={`px-3 py-1.5 rounded-lg text-sm font-semibold border transition-colors ${
+                  on ? 'bg-lamp/15 text-lamp border-lamp/40' : 'bg-panel-edge/60 text-ink border-transparent hover:bg-panel-edge'
+                }`}
+              >
+                {preset.label}
+              </button>
+            );
+          })}
         </div>
       )}
 

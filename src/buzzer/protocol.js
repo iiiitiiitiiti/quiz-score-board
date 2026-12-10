@@ -5,7 +5,7 @@ export const NAME_MAX = 30;
 export const MAX_PLAYERS = 15;
 export const MAX_VIEWERS = 10;
 export const MAX_HOSTS = 1; // 司会のリモコン（参加用の QR から「司会」を選ぶ）
-export const HOST_OPS = ['correct', 'wrong', 'through', 'reset', 'undo', 'redo'];
+export const HOST_OPS = ['correct', 'wrong', 'convert', 'through', 'reset', 'undo', 'redo'];
 // PeerJS 1.5.5 の JSON は 16,300 バイト以上を送れない。余裕を見てこれを超えたら分ける
 export const PART_BYTES = 15000;
 

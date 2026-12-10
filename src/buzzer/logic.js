@@ -1,6 +1,7 @@
 // 早押しの状態と遷移（docs/design-buzzer.md「logic」）。純関数だけを置く
 // アプリの state（app）とは別のスライスで、root reducer がアプリの前後を見せて進める
-import { getRule, poolKey } from '../rules/index.js';
+import { getRule, poolKey, isActive, playerView, topZone, FINISH_WON, FINISH_OUT } from '../rules/index.js';
+import { isSlotLocked } from '../rules/aql.js';
 import { canPress } from './eligibility.js';
 
 export const BUZZ_MODES = ['endless', 'single'];
@@ -151,6 +152,36 @@ export function targetName(app, target) {
   if (!getRule(app.rule.id).usesTeams) return target.name;
   const team = app.teams.find((t) => t.id === target.teamId);
   return `${target.members.join('・')}${team ? `（${team.name}）` : ''}`;
+}
+
+// その人（チーム戦では枠）の今の状態。スマホの押す画面と司会のリモコンは点しか見えなかったので、これを一緒に送る
+// 個人戦はボードのカードの札と、点の下の1行と同じもの。チーム戦は枠の勝ち・敗退・解答権なしだけ
+// （チームの引き分けと、枠の✕の数は送らない）
+export function personState(app, target) {
+  if (!target) return { badges: [], sub: null };
+  const teams = Boolean(getRule(app.rule.id).usesTeams);
+  const v = playerView(app.rule, target, app[poolKey(app.rule)] ?? [], app.questionNo);
+  const badges = [];
+  if (target.finish === FINISH_WON) badges.push({ label: teams ? '勝ち' : `${target.finishOrder}抜け`, tone: 'lamp' });
+  else if (target.finish === FINISH_OUT) badges.push({ label: teams ? '敗退' : '失格', tone: 'ng' });
+  if (target.locked) badges.push({ label: 'ロック中', tone: 'dim' });
+  // 敗退したチームの枠には付けない（ボードのカードと同じ）
+  if (teams && isActive(target) && isSlotLocked(target)) badges.push({ label: '解答権なし', tone: 'ng' });
+  // ボードでは上の段（通過席）へ移して見せている人。スマホには段が無いので札にする
+  const zone = topZone(app.rule);
+  if (zone?.has(target)) badges.push({ label: zone.label, tone: 'lamp' });
+  for (const b of v.badges) badges.push({ label: b.label, tone: b.tone ?? 'lamp' });
+  return { badges, sub: v.sub ?? null };
+}
+
+// 元に戻せる直前の操作（司会のリモコンに「今何が入ったか」を出す）。まだ無ければ null
+// result は correct / wrong / through / convert。name はスルーと、もう居ない人では空
+export function lastAction(app) {
+  const entry = app.historyIndex >= 0 ? app.history[app.historyIndex] : null;
+  if (!entry) return null;
+  if (entry.result === 'through') return { result: 'through', name: '' };
+  const target = (app[poolKey(app.rule)] ?? []).find((p) => p.id === entry.playerId);
+  return { result: entry.result, name: targetName(app, target) };
 }
 
 // sessionStorage へ書く形。boardBoot は書かない（読み戻すときに新しく作る）
