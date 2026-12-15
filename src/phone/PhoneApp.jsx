@@ -377,15 +377,23 @@ function Buzzer({ session, s }) {
 
   // 押す入口は1つだけにする（ボタンと画面の両方で受けると、1回触れただけで2回送ってしまう）
   // 「画面のどこでも押せる」が入っていれば画面で、切れていればボタンで受ける
+  // 2本目の指も受ける（スマホを持つ指が画面の端に触れていると、ボタンを押す指は2本目になる）。
+  // 2本同時に触れても、1本目で「押しました」になって押せなくなるので2回は送らない
+  const down = useRef(new Set());
   const onPressDown = (e) => {
-    if (!e.isPrimary || e.button !== 0) return;
+    if (e.button !== 0) return;
     // 画面で受けるときも、ほかのボタンと設定の中を触ったときは押さない
     if (look.anywhere && e.target.closest('button:not(.buzz-button), a, [role="dialog"]')) return;
     e.preventDefault();
+    down.current.add(e.pointerId);
     setHeld(true);
     press();
   };
-  const release = () => setHeld(false);
+  // 指を1本離しても、ほかの指が残っていれば押した見た目のままにする
+  const release = (e) => {
+    down.current.delete(e.pointerId);
+    setHeld(down.current.size > 0);
+  };
   const screenHandlers = look.anywhere
     ? { onPointerDown: onPressDown, onPointerUp: release, onPointerCancel: release, className: 'touch-none overscroll-none' }
     : {};

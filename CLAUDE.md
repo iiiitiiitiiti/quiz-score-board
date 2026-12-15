@@ -45,7 +45,7 @@
 - **○✕を付けられるかは `canJudge()`、スマホで押せるかは `canPress()` にまとめてある（`src/buzzer/eligibility.js`）。** カード・キーボード・司会のリモコン（`sessionBoard.js` の `command`）は `canJudge` を使う。押せる条件を変えるときはここを直す。直したら `tests/buzzer-logic.test.js` の性質テストを通す。換算できるかは `canConvert()`（カードの換算ボタンと司会のリモコン）
 - スマホの押す画面と司会のリモコンには、ボードのカードと同じ札と1行を `personState()`（`src/buzzer/logic.js`）で送る。**カードに札を足したら、ルールの `view()` の `badges` か `personState()` に足す**（カードの JSX だけに足すとスマホに出ない）。リモコンの「直前の操作」は `lastAction()`
 - 早押しの状態（押した順・答える番・その問題で誤答した人）は `buzzReducer` がアプリの action の前後を見て進める。アプリの state には入れない。新しい action を足したら、押した順を消すか・誤答済みをどうするかを `src/buzzer/logic.js` の遷移と合わせる
-- 押す人のスマホの「ボタンの設定」（形・色・画面のどこでも押せる）は `src/phone/buttonLook.js` と `ButtonSettings.jsx`。そのスマホの localStorage（`quiz-scoreboard:phone-look:v1`）だけに置き、ボードへ送らない。**押す入口は1つにする**（どこでも押せるときは画面、切れているときはボタンの pointerdown。両方で受けると1回で2回送る）。色の候補を足すときは状態の色（緑・紺・灰・黄）と見分けがつくものにする
+- 押す人のスマホの「ボタンの設定」（形・色・画面のどこでも押せる）は `src/phone/buttonLook.js` と `ButtonSettings.jsx`。そのスマホの localStorage（`quiz-scoreboard:phone-look:v1`）だけに置き、ボードへ送らない。**押す入口は1つにする**（どこでも押せるときは画面、切れているときはボタンの pointerdown。両方で受けると1回で2回送る）。`isPrimary` で指を絞らない（持つ指が画面に触れていると、押す指が2本目になって捨てられる）。色の候補を足すときは状態の色（緑・紺・灰・黄）と見分けがつくものにする
 - 通信は transport・session・logic の3層。session は偽の transport と時計（`tests/fakeNet.js`）で node から試せる（`tests/buzzer-session.test.js`）。PeerJS に触るのは `transportPeer.js` だけ
 - 全員を中継（Cloudflare Realtime TURN）経由でつなぐ。入場券は `turn-worker/`（Cloudflare Pages の `qsb-turn`。鍵は Pages の secret）が配り、`src/buzzer/ice.js` が受け取る。取れなければ直接つなぐ。窓口を直したら `cd turn-worker && npx wrangler pages deploy --branch main`。判断は `docs/decisions/006_buzzer-relay-for-everyone.md`
 - シグナリング（0.peerjs.com）が切れても Peer を destroy しない（データ接続まで閉じるため）。親機は同じ peer ID（`qsb-` + 部屋ID）を使い続ける
