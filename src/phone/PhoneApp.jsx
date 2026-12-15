@@ -1,8 +1,10 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { isValidRoomId, loadPhoneEntry, savePhoneEntry } from '../buzzer/storage.js';
 import { createPhoneSession } from '../buzzer/sessionPhone.js';
 import { formatGap, ordinal } from '../buzzer/actions.js';
 import { NAME_MAX } from '../buzzer/protocol.js';
+import { colorOf, loadButtonLook, saveButtonLook } from './buttonLook.js';
+import ButtonSettings from './ButtonSettings.jsx';
 
 const clock = {
   now: () => performance.timeOrigin + performance.now(),
@@ -106,8 +108,8 @@ function useForeground(session) {
   }, [session]);
 }
 
-function Screen({ children }) {
-  return <div className="min-h-[100dvh] flex flex-col bg-stage text-ink select-none">{children}</div>;
+function Screen({ children, className = '', ...rest }) {
+  return <div className={`min-h-[100dvh] flex flex-col bg-stage text-ink select-none ${className}`} {...rest}>{children}</div>;
 }
 
 function Center({ title, children }) {
@@ -322,10 +324,36 @@ const TONE = { ng: 'text-ng', ok: 'text-ok', lamp: 'text-lamp', ink: 'text-ink',
 function Buzzer({ session, s }) {
   const [flash, setFlash] = useState(false);
   const [held, setHeld] = useState(false);
+  const [look, setLook] = useState(loadButtonLook);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  // 設定を開いているあいだボタンを置く空き（上の名前と文字の下端から、設定の上端まで）
+  const [gap, setGap] = useState(null);
+  const topRef = useRef(null);
+  const sheetRef = useRef(null);
   const open = s.link === 'open';
   // つながっていないあいだは押しても届かないので、押せる表示にしない
   const status = open ? statusOf(s) : { text: 'つながるのを待っています', tone: 'dim', canPress: false };
   const pressable = open && status.canPress;
+
+  // 名前の札の折り返し・つながりの帯・画面の回転で高さが変わっても追いかける
+  useEffect(() => {
+    if (!settingsOpen) return undefined;
+    const measure = () => {
+      const top = topRef.current?.getBoundingClientRect().bottom ?? 0;
+      const sheet = sheetRef.current?.offsetHeight ?? 0;
+      const room = Math.max(0, window.innerHeight - top - sheet);
+      setGap((g) => (g && g.top === top && g.bottom === sheet && g.room === room ? g : { top, bottom: sheet, room }));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    if (topRef.current) ro.observe(topRef.current);
+    if (sheetRef.current) ro.observe(sheetRef.current);
+    window.addEventListener('resize', measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [settingsOpen]);
 
   useEffect(() => {
     if (!flash) return undefined;
@@ -342,11 +370,38 @@ function Buzzer({ session, s }) {
     }
   };
 
+  const changeLook = (next) => {
+    setLook(next);
+    saveButtonLook(next);
+  };
+
+  // 押す入口は1つだけにする（ボタンと画面の両方で受けると、1回触れただけで2回送ってしまう）
+  // 「画面のどこでも押せる」が入っていれば画面で、切れていればボタンで受ける
+  const onPressDown = (e) => {
+    if (!e.isPrimary || e.button !== 0) return;
+    // 画面で受けるときも、ほかのボタンと設定の中を触ったときは押さない
+    if (look.anywhere && e.target.closest('button:not(.buzz-button), a, [role="dialog"]')) return;
+    e.preventDefault();
+    setHeld(true);
+    press();
+  };
+  const release = () => setHeld(false);
+  const screenHandlers = look.anywhere
+    ? { onPointerDown: onPressDown, onPointerUp: release, onPointerCancel: release, className: 'touch-none overscroll-none' }
+    : {};
+  const buttonHandlers = look.anywhere
+    ? {}
+    : { onPointerDown: onPressDown, onPointerUp: release, onPointerCancel: release, onPointerLeave: release };
+
+  const color = colorOf(look);
+  const tone = flash ? 'tone-flash' : status.first ? 'tone-first' : status.rank ? 'tone-ranked' : pressable ? 'tone-ready' : 'tone-off';
+
   const me = s.view?.me;
   // 下の大きな文字（押せない理由）に入っている札は、重なるので出さない（「休み あと2問」・チーム戦の「勝ち」など）
   const chips = (me?.badges ?? []).filter((b) => !status.text.includes(b.label));
   return (
-    <Screen>
+    <Screen {...screenHandlers}>
+      <div ref={topRef}>
       <LinkBanner s={s} />
       <header className="flex items-start gap-3 px-4 pt-3">
         <div className="flex-1 min-w-0">
@@ -358,39 +413,50 @@ function Buzzer({ session, s }) {
       <p className={`px-4 pt-2 pb-3 text-center text-2xl font-black min-h-[3.5rem] ${TONE[status.tone]}`} aria-live="assertive">
         {status.text}
       </p>
+      </div>
       <div className="flex-1" />
-      {/* ボタンは画面の真ん中に置く（上の名前と下のリンクの高さの差で下にずれないように） */}
-      <div className="fixed inset-0 px-4 flex items-center justify-center pointer-events-none">
+      {/* ボタンは画面の真ん中に置く（上の名前と下のリンクの高さの差で下にずれないように）。設定を開いているあいだは、設定の上の空きの真ん中に小さく置く */}
+      <div
+        className="fixed inset-x-0 top-0 px-4 flex items-center justify-center pointer-events-none"
+        // 開いているあいだは上の名前と押せない理由の文字にも重ねない
+        style={settingsOpen && gap ? { top: gap.top, bottom: gap.bottom } : { bottom: 0 }}
+      >
         <button
           type="button"
-          // 主ポインターの主ボタンで、触れた瞬間に送る（click より早い）。続いて来る click では送らない
-          onPointerDown={(e) => {
-            if (!e.isPrimary || e.button !== 0) return;
-            e.preventDefault();
-            setHeld(true);
-            press();
-          }}
-          onPointerUp={() => setHeld(false)}
-          onPointerCancel={() => setHeld(false)}
-          onPointerLeave={() => setHeld(false)}
-          // キーボードで押したとき（detail が 0）だけ click で送る
+          {...buttonHandlers}
+          // キーボードで押したとき（detail が 0）だけ click で送る。触れたときは pointerdown で送っている
           onClick={(e) => { if (e.detail === 0) press(); }}
           onContextMenu={(e) => e.preventDefault()}
           aria-disabled={!pressable}
           aria-label={status.rank ? `押す（${status.rank}）` : '押す'}
-          className={`buzz-button pointer-events-auto relative aspect-square w-[min(72vw,52vh)] rounded-full touch-none select-none flex flex-col items-center justify-center font-black ${
-            held && pressable ? 'is-held' : ''
-          } ${flash ? 'tone-flash' : status.first ? 'tone-first' : status.rank ? 'tone-ranked' : pressable ? 'tone-ready' : 'tone-off'}`}
+          className={`buzz-button skin-${look.shape} pointer-events-auto relative aspect-square ${
+            settingsOpen ? '' : 'w-[min(72vw,52vh)]'
+          } touch-none select-none flex flex-col items-center justify-center font-black ${held && pressable ? 'is-held' : ''} ${tone}`}
+          // 選んだ色は「押せる」ときの色だけを置き換える。1番の緑・2番目以降・押せないときの色は変えない
+          style={{
+            ...(tone === 'tone-ready' ? { '--face': color.face, '--rim': color.rim } : {}),
+            // 空きに収まる大きさにする（縁や枠の分として 3rem ほど残す）
+            ...(settingsOpen ? { width: `min(56vw, max(4rem, ${gap?.room ?? 0}px - 3rem))` } : {}),
+          }}
         >
           {status.rank && <span className="text-[min(18vw,13vh)] leading-none tabular-nums">{status.rank}</span>}
           {status.gap && <span className="mt-2 text-[min(5vw,3.5vh)] font-bold tabular-nums opacity-80">{status.gap}</span>}
         </button>
       </div>
-      <div className="relative flex items-center justify-between px-1 pb-1 text-sm text-ink-dim">
+      <div className="relative flex items-center px-1 pb-1 text-sm text-ink-dim">
         <button type="button" onClick={() => session.unselect()} className={TEXT_LINK}>選び直す</button>
+        <button type="button" onClick={() => setSettingsOpen(true)} className={TEXT_LINK}>ボタンの設定</button>
         {/* つながっていないあいだの数字は古いので出さない */}
-        <span className="px-3 tabular-nums">{open && s.rtt != null ? `電波の遅さ ${s.rtt}ms` : ''}</span>
+        <span className="ml-auto px-3 tabular-nums">{open && s.rtt != null ? `電波の遅さ ${s.rtt}ms` : ''}</span>
       </div>
+      {settingsOpen && (
+        <ButtonSettings
+          look={look}
+          onChange={changeLook}
+          onClose={() => setSettingsOpen(false)}
+          sheetRef={sheetRef}
+        />
+      )}
     </Screen>
   );
 }
