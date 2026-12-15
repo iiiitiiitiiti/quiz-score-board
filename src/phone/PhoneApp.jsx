@@ -319,6 +319,9 @@ function statusOf(s) {
   return { text: '', tone: 'dim', canPress: false };
 }
 
+// これより短い間に続いた押しは、同時に触れた別の指とみなして送らない（ミリ秒）
+const SAME_PRESS_MS = 80;
+
 const TONE = { ng: 'text-ng', ok: 'text-ok', lamp: 'text-lamp', ink: 'text-ink', dim: 'text-ink-dim' };
 
 function Buzzer({ session, s }) {
@@ -361,9 +364,14 @@ function Buzzer({ session, s }) {
     return () => clearTimeout(id);
   }, [flash]);
 
+  // 2本の指がほぼ同時に触れたときに2回送らないよう、送った直後の押しは捨てる。
+  // 接続テスト中は送ったあとも押せるままなので、画面の描き直しを待つだけでは防げない
+  const lastSent = useRef(-Infinity);
   const press = () => {
     if (!pressable) return;
+    if (performance.now() - lastSent.current < SAME_PRESS_MS) return;
     if (session.press()) {
+      lastSent.current = performance.now();
       // iPhone は震えないので、画面の色でも知らせる
       navigator.vibrate?.(30);
       setFlash(true);
@@ -377,14 +385,16 @@ function Buzzer({ session, s }) {
 
   // 押す入口は1つだけにする（ボタンと画面の両方で受けると、1回触れただけで2回送ってしまう）
   // 「画面のどこでも押せる」が入っていれば画面で、切れていればボタンで受ける
-  // 2本目の指も受ける（スマホを持つ指が画面の端に触れていると、ボタンを押す指は2本目になる）。
-  // 2本同時に触れても、1本目で「押しました」になって押せなくなるので2回は送らない
+  // 2本目の指も受ける（スマホを持つ指が画面の端に触れていると、ボタンを押す指は2本目になる）
   const down = useRef(new Set());
   const onPressDown = (e) => {
     if (e.button !== 0) return;
     // 画面で受けるときも、ほかのボタンと設定の中を触ったときは押さない
     if (look.anywhere && e.target.closest('button:not(.buzz-button), a, [role="dialog"]')) return;
     e.preventDefault();
+    // 1本目の指（ほかに触れている指が無い）なら、離したことを受け取りそこねた指の記録を消す。
+    // 消し残すと、押し込まれた見た目のまま戻らなくなる
+    if (e.isPrimary) down.current.clear();
     down.current.add(e.pointerId);
     setHeld(true);
     press();
