@@ -6,7 +6,9 @@ import { randomId } from './logic.js';
 const PING_MS = 2000;
 const NO_REPLY_MS = 5000; // 返事が無いと知らせる
 const REBUILD_MS = 15000; // 返事が無いまま、またはつながらないままなら作り直す
-const REDIAL_WAIT_MS = 8000; // 同じ Peer で呼び直して、つながりも断られもしなければ作り直す（居ない相手の知らせは5〜6秒で来る）
+const CALL_WAIT_MS = 8000; // ボードを呼んで、つながりも断られもしなければ、シグナリングが生きているかを確かめる
+const PROBE_WAIT_MS = 4000; // 確かめても返事が無ければ作り直す（居ない相手の知らせは0.3秒ほどで来る）
+const DIAL_GAP_MS = 4000; // 呼ぶ間隔の下限。断られてから2秒ほどのあいだに呼び直しても、返事が来ない
 const AFTER_FRONT_MS = 10000; // 画面が前に戻ってからこの間に切れたら、シグナリングも切れているとみなす
 const ACK_WAIT_MS = 1500;
 const BACKOFF_MAX_MS = 10000;
@@ -25,10 +27,12 @@ export function createPhoneSession({
   let pending = null; // 返事を待っている押し・司会の操作
   let pendingAnswer = null; // 返事を待っている答え。押しと同時に送れるよう別に持つ
   let lastPongAt = 0;
+  let dialedAt = -Infinity; // まだつながっていないボードを最後に呼んだ時刻
   let frontAt = -Infinity; // 画面が前に戻った時刻
   let pingTimer = null;
   let rebuildTimer = null;
   let watchdog = null;
+  let probe = null; // シグナリングが生きているかを確かめる呼び出し { id }
   let ackTimer = null;
   let answerTimer = null;
   let stopped = false;
@@ -71,6 +75,8 @@ export function createPhoneSession({
   function clearTimers() {
     for (const id of [pingTimer, rebuildTimer, watchdog, ackTimer, answerTimer]) if (id != null) clock.clearTimeout(id);
     pingTimer = rebuildTimer = watchdog = ackTimer = answerTimer = null;
+    if (probe?.id != null) transport?.close(probe.id);
+    probe = null;
   }
 
   function teardown() {
@@ -110,7 +116,45 @@ export function createPhoneSession({
     connId = null;
     if (old != null) transport.close(old);
     attempt++;
-    const delay = Math.min(BACKOFF_MAX_MS, 1000 * 2 ** (attempt - 1)) + Math.floor(random() * 1000);
+    const wait = Math.max(Math.min(BACKOFF_MAX_MS, 1000 * 2 ** (attempt - 1)), dialedAt + DIAL_GAP_MS - clock.now());
+    const delay = wait + Math.floor(random() * 1000);
+    set({ link: 'waiting', noReply: false, retryAt: clock.now() + delay });
+    rebuildTimer = clock.setTimeout(dial, delay);
+  }
+
+  function call(t) {
+    dialedAt = clock.now();
+    connId = t.connect(boardPeerId);
+    if (watchdog != null) clock.clearTimeout(watchdog);
+    watchdog = clock.setTimeout(checkSignaling, CALL_WAIT_MS);
+  }
+
+  // ボードが居ないときも、返事はいつも来るとは限らない。ほかのスマホが断られた直後に呼ぶと、サーバーは何も返さない
+  // 返事が無いだけで作り直すと、人数が多いほど作り直しが増える。誰も使っていない ID を呼び、返事があればそのまま呼び直す
+  function checkSignaling() {
+    watchdog = null;
+    if (stopped || s.link === 'open') return;
+    // ボードの応答は届いていて、道が開くのを待っている（遅い回線）。切らずに、呼んでから15秒まで待つ
+    if (connId != null && transport.answered(connId)) {
+      watchdog = clock.setTimeout(() => {
+        watchdog = null;
+        if (s.link !== 'open') rebuild();
+      }, REBUILD_MS - CALL_WAIT_MS);
+      return;
+    }
+    if (connId != null) transport.close(connId);
+    connId = null;
+    probe = { id: null };
+    probe.id = transport.connect(`${boardPeerId}-${randomId(8)}`);
+    watchdog = clock.setTimeout(() => {
+      watchdog = null;
+      rebuild();
+    }, PROBE_WAIT_MS);
+  }
+
+  function dialSoon() {
+    clearTimers();
+    const delay = Math.floor(random() * 1000);
     set({ link: 'waiting', noReply: false, retryAt: clock.now() + delay });
     rebuildTimer = clock.setTimeout(dial, delay);
   }
@@ -125,11 +169,7 @@ export function createPhoneSession({
       return;
     }
     set({ link: 'connecting', retryAt: null });
-    connId = transport.connect(boardPeerId);
-    watchdog = clock.setTimeout(() => {
-      watchdog = null;
-      if (s.link !== 'open') rebuild();
-    }, REDIAL_WAIT_MS);
+    call(transport);
   }
 
   function sendHello() {
@@ -272,11 +312,12 @@ export function createPhoneSession({
       set({ signaling: 'open' });
       // PeerJS はシグナリングのつなぎ直しでも open を出す。つながっている接続は捨てない
       // 呼び直しを待っているあいだは、その時刻まで待つ
-      if (connId == null && rebuildTimer == null) connId = t.connect(boardPeerId);
+      if (connId == null && rebuildTimer == null && !probe) call(t);
     });
     t.on('connection', (id) => {
       if (t !== transport || id !== connId) return;
       attempt = 0;
+      dialedAt = -Infinity; // つながったので、次に切れたときは間隔の下限が要らない
       freshView = true;
       freshWatch = true;
       freshRemote = true;
@@ -298,9 +339,11 @@ export function createPhoneSession({
     });
     t.on('connectError', () => {
       // 前の呼び出しの知らせが遅れて届いたものは捨てる
-      if (t === transport && rebuildTimer == null && s.link !== 'open') redial();
+      if (t !== transport || rebuildTimer != null || s.link === 'open') return;
+      if (probe && s.signaling === 'open') dialSoon();
+      else redial();
     });
-    // つながらないまま止まっていたら作り直す
+    // シグナリングにつながらないまま止まっていたら作り直す
     watchdog = clock.setTimeout(() => {
       watchdog = null;
       if (t === transport && s.link !== 'open') rebuild();

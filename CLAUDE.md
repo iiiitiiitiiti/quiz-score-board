@@ -55,7 +55,7 @@
 - 音を鳴らすかどうかは `src/buzzer/soundCue.js`（前後の状態を見る純関数）、音そのものは `sound.js`
 - 通信は transport・session・logic の3層。session は偽の transport と時計（`tests/fakeNet.js`）で node から試せる（`tests/buzzer-session.test.js`）。PeerJS に触るのは `transportPeer.js` だけ
 - 全員を中継（Cloudflare Realtime TURN）経由でつなぐ。入場券は `turn-worker/`（Cloudflare Pages の `qsb-turn`。鍵は Pages の secret）が配り、`src/buzzer/ice.js` が受け取る。取れなければ直接つなぐ。窓口を直したら `cd turn-worker && npx wrangler pages deploy --branch main`。判断は `docs/decisions/006_buzzer-relay-for-everyone.md`
-- **子機のつなぎ直しは、シグナリングにつながっているあいだ同じ Peer で呼び直す（`redial()`）。** 毎回 Peer を作り直すと会場の全員がシグナリングへつなぎに行き続け、回線ごと約1時間断られる（429）。本物の PeerJS で多人数の試験をくり返すときも同じ目にあうので、代役を使う。経緯は `docs/decisions/015_redial-on-same-peer.md`
+- **子機のつなぎ直しは、シグナリングにつながっているあいだ同じ Peer で呼び直す（`redial()`）。** 毎回 Peer を作り直すと会場の全員がシグナリングへつなぎに行き続け、回線ごと約1時間断られる（429）。本物の PeerJS で多人数の試験をくり返すときも同じ目にあうので、代役を使う。ボードが居ないとき、サーバーの「居ない」の返事は来ないことがある（ほかのスマホが断られた直後）。**返事が無いことを、線が切れた証拠にしない**（`checkSignaling()` で確かめる）。経緯は `docs/decisions/015_redial-on-same-peer.md`
 - 「1問1人まで」で問題を終えた✕は `buzz.singleWrongs` に覚える。今の `mode` で判定しない（途中で設定を変えてから元に戻すと、答えが違う問題に付く）
 - シグナリング（0.peerjs.com）が切れても Peer を destroy しない（データ接続まで閉じるため）。親機は同じ peer ID（`qsb-` + 部屋ID）を使い続ける
 - ボードは `.claude/launch.json` の開発サーバーで、ボードのタブと `?join=` のタブを開けば本物の PeerJS で試せる。同じブラウザの2つの子機タブは localStorage の clientId を共有するので、2台目を開く前に `quiz-scoreboard:phone:v1` を消す

@@ -37,12 +37,16 @@ export function createClock(start = 1000) {
   };
 }
 
+const GONE_QUIET_MS = 2500;
+
 export function createNet(clock, { latency = 5 } = {}) {
   const peers = new Map(); // peerId -> endpoint
+  const saidGone = new Map(); // peerId -> 「居ない」と返した時刻
   const links = new Map(); // connId -> link
   let nextConn = 0;
   let nextPeer = 0;
   let signalingUp = true;
+  let openDelay = 0; // ボードの応答が届いてから道が開くまで（遅い回線の再現）
 
   function endpoint(id) {
     const handlers = {};
@@ -100,24 +104,40 @@ export function createNet(clock, { latency = 5 } = {}) {
         ep.emit('open', ep.id);
         ep.emit('signaling', 'open');
       }, latency);
+      const answered = new Set(); // ボードの応答が届いた接続
+      const dropped = new Set(); // 開く前に閉じた接続
       return {
         on: ep.on,
+        answered: (connId) => answered.has(connId),
         connect(peerId) {
           const connId = `c${++nextConn}`;
           clock.setTimeout(() => {
             const host = peers.get(peerId);
             if (ep.destroyed) return;
-            if (!host || host.destroyed || !signalingUp) {
+            if (!signalingUp) {
               ep.emit('connectError', peerId);
               return;
             }
+            if (!host || host.destroyed) {
+              // 本物の 0.peerjs.com は、返してから2秒ほどのあいだは、同じ相手を呼んだ誰にも何も返さない（docs/decisions/015）
+              if (clock.now() - (saidGone.get(peerId) ?? -Infinity) < GONE_QUIET_MS) return;
+              saidGone.set(peerId, clock.now());
+              ep.emit('connectError', peerId);
+              return;
+            }
+            answered.add(connId);
             const link = {
               id: connId, a: ep, b: host, open: true, latency,
               held: { ab: false, ba: false }, queue: { ab: [], ba: [] }, lastAt: { ab: 0, ba: 0 }, sent: { ab: [], ba: [] },
             };
-            links.set(connId, link);
-            host.emit('connection', connId);
-            ep.emit('connection', connId);
+            const openLink = () => {
+              if (ep.destroyed || host.destroyed || dropped.has(connId)) return;
+              links.set(connId, link);
+              host.emit('connection', connId);
+              ep.emit('connection', connId);
+            };
+            if (openDelay) clock.setTimeout(openLink, openDelay);
+            else openLink();
           }, latency * 2);
           return connId;
         },
@@ -127,7 +147,10 @@ export function createNet(clock, { latency = 5 } = {}) {
           deliver(link, ep, m);
           return true;
         },
-        close: (connId) => closeLink(connId),
+        close(connId) {
+          dropped.add(connId);
+          closeLink(connId);
+        },
         destroy() {
           ep.destroyed = true;
           if (peers.get(ep.id) === ep) peers.delete(ep.id);
@@ -164,6 +187,9 @@ export function createNet(clock, { latency = 5 } = {}) {
     // シグナリングがつなぎ直った（PeerJS は reconnect の成功でも open を出す）
     resignal() {
       for (const ep of peers.values()) if (!ep.destroyed) ep.emit('open', ep.id);
+    },
+    setOpenDelay(ms) {
+      openDelay = ms;
     },
     setSignaling(up) {
       signalingUp = up;

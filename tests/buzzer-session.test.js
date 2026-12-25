@@ -838,7 +838,7 @@ test('シグナリングも切れているときは Peer ごと作り直す', ()
   assert.equal(a.getState().link, 'open');
 });
 
-test('呼び直しに何の返事も無ければ、8秒で Peer ごと作り直す', () => {
+test('呼び直しにも確かめる呼び出しにも返事が無ければ、Peer ごと作り直す', () => {
   const t = setup();
   const dials = countDials(t);
   let silent = false;
@@ -853,8 +853,9 @@ test('呼び直しに何の返事も無ければ、8秒で Peer ごと作り直�
   t.net.cut(lastConn(a));
   t.clock.advance(2000);
   assert.equal(dials.n, 1);
-  silent = false;
   t.clock.advance(12000);
+  silent = false;
+  t.clock.advance(8000);
   assert.equal(dials.n, 2);
   assert.equal(a.getState().link, 'open');
 });
@@ -872,6 +873,77 @@ test('画面が前に戻った直後に切れたら、待たずに Peer ごと1�
   assert.equal(a.getState().link, 'open');
   t.net.cut(lastConn(a));
   t.clock.advance(3000);
+  assert.equal(dials.n, 2);
+  assert.equal(a.getState().link, 'open');
+});
+
+test('居ないボードを呼ぶ間隔は4秒以上空ける（すぐ呼ぶと返事が来ず、作り直しになる）', () => {
+  const t = setup();
+  t.board.stop();
+  const make = t.net.createTransport;
+  const at = [];
+  t.net.createTransport = (opts) => {
+    const tr = make(opts);
+    const connect = tr.connect;
+    tr.connect = (id) => {
+      at.push(t.clock.now());
+      return connect(id);
+    };
+    return tr;
+  };
+  const dials = countDials(t);
+  t.phone();
+  t.clock.advance(60000);
+  assert.equal(dials.n, 1);
+  assert.ok(at.length > 5);
+  for (let i = 1; i < at.length; i++) assert.ok(at[i] - at[i - 1] >= 4000);
+});
+
+test('15台がいっせいに呼んで返事が来ないスマホがあっても、作り直さずに呼び続ける', () => {
+  const t = setup({ maxViewers: 15 });
+  const dials = countDials(t);
+  const all = Array.from({ length: 15 }, () => t.phone({ role: 'viewer' }));
+  t.settle();
+  t.board.stop();
+  t.clock.advance(600000);
+  assert.equal(dials.n, 15);
+  const store2 = createStore(rootReducer, { app: t.store.getState().app, buzz: initialBuzz({ boardBoot: 'boot2' }) });
+  const board2 = createBoardSession({ store: store2, createTransport: t.net.createTransport, roomId: ROOM, clock: t.clock, maxViewers: 15 });
+  t.clock.advance(20000);
+  assert.ok(all.every((p) => p.getState().link === 'open'));
+  assert.equal(dials.n, 15);
+  board2.stop();
+});
+
+test('ボードが居ないところへ初めて来た2台も、返事の有無によらず作り直さない', () => {
+  const t = setup();
+  t.board.stop();
+  const dials = countDials(t);
+  t.phone();
+  t.phone();
+  t.clock.advance(120000);
+  assert.equal(dials.n, 2);
+});
+
+test('つながるまで12秒かかる遅い回線でも、途中で切らずに待つ', () => {
+  const t = setup();
+  t.net.setOpenDelay(12000);
+  const dials = countDials(t);
+  const a = t.phone();
+  t.clock.advance(13000);
+  assert.equal(a.getState().link, 'open');
+  assert.equal(dials.n, 1);
+});
+
+test('応答は届いたのに15秒たっても道が開かなければ、Peer ごと作り直す', () => {
+  const t = setup();
+  t.net.setOpenDelay(3600000);
+  const dials = countDials(t);
+  const a = t.phone();
+  t.clock.advance(14000);
+  assert.equal(dials.n, 1);
+  t.net.setOpenDelay(0);
+  t.clock.advance(4000);
   assert.equal(dials.n, 2);
   assert.equal(a.getState().link, 'open');
 });

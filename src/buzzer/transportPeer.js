@@ -1,5 +1,5 @@
 // PeerJS だけを触る薄い層（docs/design-buzzer.md「transport」）
-// 公開するのは open（作った時点で始まる）・connect・send・close・destroy・getStats と、
+// 公開するのは open（作った時点で始まる）・connect・answered・send・close・destroy・getStats と、
 // open / signaling / connection / data / close / connectError のイベントだけ
 import { Peer } from 'peerjs';
 import { ICE_SERVERS } from './protocol.js';
@@ -132,6 +132,8 @@ export function createPeerTransport({ id = null } = {}) {
       }
       return watch(conn);
     },
+    // 相手の応答（ANSWER）が届いているか。届いていれば相手は居て、道が開くのを待っている
+    answered: (connId) => conns.get(connId)?.peerConnection?.remoteDescription != null,
     send(connId, msg) {
       const conn = conns.get(connId);
       if (!conn?.open) return false;
