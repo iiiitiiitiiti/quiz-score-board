@@ -488,8 +488,9 @@ export function createPhoneSession({
     // 端末の電波が戻った。次の番を待たずにつなぎ直す
     // シグナリングの線が生きていれば何もしない。Wi-Fi が一瞬切れただけで、会場の全員が同時に作り直すのを防ぐ（docs/decisions/015）
     online() {
-      if (stopped || s.link === 'open' || s.signaling === 'open') return;
+      // 短い切断では、まだ切れたと気づいていないうちに電波が戻る。すぐあとで切れて失敗したときのために、時刻は必ず覚える
       onlineAt = clock.now();
+      if (stopped || s.link === 'open' || s.signaling === 'open') return;
       attempt = 0;
       rebuildIfStalled({ soon: true });
     },

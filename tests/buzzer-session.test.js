@@ -896,6 +896,34 @@ test('つながっているあいだと、シグナリングの線が生きて�
   assert.equal(dials.n, 1);
 });
 
+test('切れたと気づく前に電波が戻っても、そのあとの失敗は見張りを待たずに試し直す', () => {
+  const t = setup();
+  const dials = countDials(t);
+  let signaling = null;
+  dials.hook = (tr) => {
+    const on = tr.on;
+    tr.on = (ev, fn) => {
+      if (ev === 'signaling') signaling = fn;
+      return on(ev, fn);
+    };
+    return tr;
+  };
+  const a = t.phone();
+  t.settle();
+  assert.equal(a.getState().link, 'open');
+  t.net.setSignaling(false);
+  signaling('disconnected');
+  a.online();
+  t.clock.advance(1000);
+  t.net.cut(lastConn(a));
+  t.clock.advance(1500); // 1秒後に作り直して失敗する
+  assert.equal(dials.n, 2);
+  t.net.setSignaling(true);
+  t.clock.advance(3000);
+  assert.equal(dials.n, 3);
+  assert.equal(a.getState().link, 'open');
+});
+
 test('つながりかけでシグナリングだけ切れたときは、電波や画面が戻っても捨てずに待つ', () => {
   const t = setup();
   const dials = countDials(t);
