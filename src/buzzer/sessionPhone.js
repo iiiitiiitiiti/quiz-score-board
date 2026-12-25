@@ -10,6 +10,7 @@ const CALL_WAIT_MS = 8000; // ボードを呼んで、つながりも断られ�
 const PROBE_WAIT_MS = 4000; // 確かめても返事が無ければ作り直す（居ない相手の知らせは0.3秒ほどで来る）
 const DIAL_GAP_MS = 4000; // 呼ぶ間隔の下限。断られてから2秒ほどのあいだに呼び直しても、返事が来ない
 const AFTER_FRONT_MS = 10000; // 画面が前に戻ってからこの間に切れたら、シグナリングも切れているとみなす
+const AFTER_ONLINE_MS = 10000; // 電波が戻った直後とみなす時間
 const ACK_WAIT_MS = 1500;
 const BACKOFF_MAX_MS = 10000;
 
@@ -29,6 +30,7 @@ export function createPhoneSession({
   let lastPongAt = 0;
   let dialedAt = -Infinity; // まだつながっていないボードを最後に呼んだ時刻
   let frontAt = -Infinity; // 画面が前に戻った時刻
+  let onlineAt = -Infinity; // 端末の電波が戻った時刻
   let pingTimer = null;
   let rebuildTimer = null;
   let watchdog = null;
@@ -88,11 +90,12 @@ export function createPhoneSession({
   }
 
   // Peer ごと作り直す。間隔は 1・2・4…最大10秒に、0〜1秒の揺らぎを足す
-  function rebuild({ now = false } = {}) {
+  // now は待たない。soon は揺らぎの分だけ待つ（会場の全員が同時に動く場面）
+  function rebuild({ now = false, soon = false } = {}) {
     if (stopped) return;
     teardown();
     attempt++;
-    const delay = now ? 0 : Math.min(BACKOFF_MAX_MS, 1000 * 2 ** (attempt - 1)) + Math.floor(random() * 1000);
+    const delay = now ? 0 : (soon ? 0 : Math.min(BACKOFF_MAX_MS, 1000 * 2 ** (attempt - 1))) + Math.floor(random() * 1000);
     set({ link: 'waiting', noReply: false, retryAt: clock.now() + delay });
     rebuildTimer = clock.setTimeout(build, delay);
   }
@@ -120,6 +123,12 @@ export function createPhoneSession({
     const delay = wait + Math.floor(random() * 1000);
     set({ link: 'waiting', noReply: false, retryAt: clock.now() + delay });
     rebuildTimer = clock.setTimeout(dial, delay);
+  }
+
+  // 次の番を待っている（最大10秒ほど）か、つなぎに行って失敗したまま見張りが切れるのを待っている（最大15秒）なら、今つなぎ直す
+  // 今まさにつなぎに行っている途中なら、そのまま待つ
+  function rebuildIfStalled(when) {
+    if (s.link === 'waiting' || (s.link === 'connecting' && s.signaling === 'disconnected' && connId == null)) rebuild(when);
   }
 
   function call(t) {
@@ -305,7 +314,11 @@ export function createPhoneSession({
     const t = createTransport({ id: null });
     transport = t;
     t.on('signaling', (st) => {
-      if (t === transport) set({ signaling: st === 'open' ? 'open' : st === 'disconnected' ? 'disconnected' : s.signaling });
+      if (t !== transport) return;
+      set({ signaling: st === 'open' ? 'open' : st === 'disconnected' ? 'disconnected' : s.signaling });
+      // Android は「電波が戻った」と知らせた直後、まだ通信できないことがある。そのあいだの失敗だけは見張りを待たずに試し直す
+      // いつも試し直すと、サービスに断られている最中に回数が増える（docs/decisions/015）
+      if (st === 'disconnected' && s.link === 'connecting' && connId == null && clock.now() - onlineAt < AFTER_ONLINE_MS) rebuild();
     });
     t.on('open', () => {
       if (t !== transport) return;
@@ -468,9 +481,17 @@ export function createPhoneSession({
         lastPongAt = clock.now();
         if (pingTimer != null) clock.clearTimeout(pingTimer);
         ping();
-      } else if (s.link === 'waiting') {
-        rebuild({ now: true });
+      } else {
+        rebuildIfStalled({ now: true });
       }
+    },
+    // 端末の電波が戻った。次の番を待たずにつなぎ直す
+    // シグナリングの線が生きていれば何もしない。Wi-Fi が一瞬切れただけで、会場の全員が同時に作り直すのを防ぐ（docs/decisions/015）
+    online() {
+      if (stopped || s.link === 'open' || s.signaling === 'open') return;
+      onlineAt = clock.now();
+      attempt = 0;
+      rebuildIfStalled({ soon: true });
     },
     retry() {
       stopped = false;

@@ -877,6 +877,96 @@ test('画面が前に戻った直後に切れたら、待たずに Peer ごと1�
   assert.equal(a.getState().link, 'open');
 });
 
+test('つながっているあいだと、シグナリングの線が生きているあいだは、電波が戻っても作り直さない', () => {
+  const t = setup();
+  const dials = countDials(t);
+  const a = t.phone();
+  t.settle();
+  a.online();
+  t.settle();
+  assert.equal(dials.n, 1);
+  assert.equal(a.getState().link, 'open');
+  // ボードが閉じていて、呼び直しを待っている
+  t.board.stop();
+  t.clock.advance(20000);
+  for (let i = 0; i < 30; i++) {
+    a.online();
+    t.clock.advance(1000);
+  }
+  assert.equal(dials.n, 1);
+});
+
+test('つながりかけでシグナリングだけ切れたときは、電波や画面が戻っても捨てずに待つ', () => {
+  const t = setup();
+  const dials = countDials(t);
+  let ep = null;
+  dials.hook = (tr) => {
+    const on = tr.on;
+    tr.on = (ev, fn) => {
+      if (ev === 'signaling') ep = fn;
+      return on(ev, fn);
+    };
+    return tr;
+  };
+  t.net.setOpenDelay(3000);
+  t.settle();
+  const a = t.phone();
+  t.settle(1000);
+  ep('disconnected');
+  assert.equal(a.getState().link, 'connecting');
+  a.online();
+  a.foreground();
+  t.clock.advance(3000);
+  assert.equal(dials.n, 1);
+  assert.equal(a.getState().link, 'open');
+});
+
+for (const wake of ['online', 'foreground']) {
+  test(`つなぎに行って失敗したまま止まっているときも、${wake} で待たずに1回だけつなぎ直す`, () => {
+    const t = setup();
+    const dials = countDials(t);
+    t.settle();
+    t.net.setSignaling(false);
+    const a = t.phone();
+    t.settle(1000);
+    assert.equal(a.getState().link, 'connecting');
+    assert.equal(a.getState().signaling, 'disconnected');
+    t.net.setSignaling(true);
+    const before = dials.n;
+    a[wake]();
+    a[wake]();
+    t.settle(200);
+    assert.equal(dials.n, before + 1);
+    assert.equal(a.getState().link, 'open');
+  });
+}
+
+test('電波が戻った直後の失敗は、見張りを待たずに試し直す。10秒を過ぎたら増やさない', () => {
+  const t = setup();
+  const dials = countDials(t);
+  t.settle();
+  t.net.setSignaling(false);
+  const a = t.phone();
+  t.settle(1000);
+  assert.equal(dials.n, 1);
+  a.online();
+  t.settle(500);
+  assert.equal(dials.n, 2);
+  t.net.setSignaling(true);
+  t.clock.advance(3000);
+  assert.equal(dials.n, 3);
+  assert.equal(a.getState().link, 'open');
+
+  // サービスが止まったままなら、増えるのは直後の数回だけ
+  t.net.setSignaling(false);
+  const b = t.phone();
+  t.settle(1000);
+  const before = dials.n;
+  b.online();
+  t.clock.advance(60000);
+  assert.ok(dials.n - before <= 6, `${dials.n - before}回`);
+});
+
 test('居ないボードを呼ぶ間隔は4秒以上空ける（すぐ呼ぶと返事が来ず、作り直しになる）', () => {
   const t = setup();
   t.board.stop();

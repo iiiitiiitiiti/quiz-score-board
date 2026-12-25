@@ -20,6 +20,9 @@ function showReload() {
 const join = new URLSearchParams(location.search).get('join')
 
 if (join) {
+  // Android の Chrome は、画面を下へなぞるとページを再読み込みする。打ちかけの答えが消えるので止める
+  // Chrome 133 は body の指定だけを見る（html だけに付けても止まらなかった）。仕様どおり html を見るブラウザのために両方に付ける
+  for (const el of [document.documentElement, document.body]) el.style.overscrollBehaviorY = 'none'
   import('./phone/PhoneApp.jsx')
     .then((mod) => {
       const PhoneApp = mod.default

@@ -90,7 +90,7 @@ function useWakeLock(active) {
   }, [active]);
 }
 
-// 画面が前に戻ったら（visibilitychange と pageshow のどちらでも1回だけ）すぐ確かめる
+// 画面が前に戻ったら（visibilitychange と pageshow のどちらでも1回だけ）すぐ確かめる。電波が戻ったときも待たずにつなぎ直す
 function useForeground(session) {
   useEffect(() => {
     if (!session) return undefined;
@@ -104,9 +104,11 @@ function useForeground(session) {
     };
     document.addEventListener('visibilitychange', onBack);
     window.addEventListener('pageshow', onBack);
+    window.addEventListener('online', session.online);
     return () => {
       document.removeEventListener('visibilitychange', onBack);
       window.removeEventListener('pageshow', onBack);
+      window.removeEventListener('online', session.online);
     };
   }, [session]);
 }
