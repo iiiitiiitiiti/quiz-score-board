@@ -26,6 +26,7 @@ export function initialBuzz({ boardBoot = randomId(12), mode = 'endless' } = {})
     epoch: 0,
     testing: false,
     board: emptyBoard(), // ボード解答の答えの置き場（src/buzzer/boardAnswer.js）。いつもある
+    singleWrongs: [], // 「1問1人まで」で問題を終えた✕の時刻。設定をあとで変えても、その✕で問題が終わったことを忘れない
     boardDone: null, // 直前に終わった問題の答え（finishBoard）。その操作を元に戻したときに出し直す
   };
 }
@@ -40,9 +41,10 @@ function clearAll(buzz, app) {
 }
 
 // その操作で問題が終わるか。終われば集めた答えも片づく
-// 「1問1人まで」の✕は questionNo を進めないので、ここで見分ける
-function endsQuestion(entry, mode) {
-  return entry != null && (['correct', 'through', 'board'].includes(entry.result) || (entry.result === 'wrong' && mode === 'single'));
+// 「1問1人まで」の✕は questionNo を進めないので、ここで見分ける。今の設定ではなく、✕を付けたときの設定で決める
+function endsQuestion(entry, buzz) {
+  return entry != null && (['correct', 'through', 'board'].includes(entry.result)
+    || (entry.result === 'wrong' && buzz.singleWrongs.includes(entry.timestamp)));
 }
 
 // 問題を終えた操作（app の今の履歴）と一緒に、集めた答えをしまって空の置き場に替える。元に戻すと出し直せる
@@ -55,7 +57,7 @@ function finishBoard(buzz, app) {
 
 // 元に戻すと、今の問題に届いている答えが消えるか。消えるなら画面で確かめてから戻す
 export function undoDropsAnswers(app, buzz) {
-  return hasAnswers(buzz.board) && endsQuestion(app.history[app.historyIndex], buzz.mode);
+  return hasAnswers(buzz.board) && endsQuestion(app.history[app.historyIndex], buzz);
 }
 
 // スルーすると、届いている答えが戻せない形で消えるか（問題の数を使わないルールのスルーは履歴に残らない）
@@ -126,7 +128,8 @@ export function buzzReducer(buzz, action, prevApp, app) {
     // 入れるときと止めるときは、押した順と誤答済みを消す（止めている間に付いた✕を持ち越さない）
     case 'buzz/enable':
     case 'buzz/disable':
-      return { ...clearAll(buzz, app), testing: false };
+      // しまった答えも捨てる。残すと、止めたあとに元に戻したとき、操作の帯が出ないまま採点中になり○✕が付けられなくなる
+      return { ...clearAll(buzz, app), testing: false, boardDone: null };
     default:
       break;
   }
@@ -138,7 +141,11 @@ export function buzzReducer(buzz, action, prevApp, app) {
       const { playerId, result } = action.payload;
       if (result === 'correct' || result === 'through') return reconcile(clearAll(finishBoard(buzz, app), app), app);
       if (result === 'wrong') {
-        if (buzz.mode === 'single') return reconcile(clearAll(finishBoard(buzz, app), app), app);
+        if (buzz.mode === 'single') {
+          const times = new Set(app.history.map((h) => h.timestamp));
+          const singleWrongs = [...buzz.singleWrongs.filter((t) => times.has(t)), app.history[app.historyIndex].timestamp];
+          return reconcile(clearAll({ ...finishBoard(buzz, app), singleWrongs }, app), app);
+        }
         const wrongOut = [...buzz.wrongOut, { targetId: playerId, entryIndex: app.historyIndex }];
         const order = buzz.order.filter((o) => o.targetId !== playerId);
         const current = buzz.current === playerId ? null : buzz.current;
@@ -149,12 +156,12 @@ export function buzzReducer(buzz, action, prevApp, app) {
     case 'history/redo': {
       // 進めた entry が✕なら、その人をまた誤答済みにする（同じ問題のとき。問題が変われば reconcile が空にする）
       const entry = app.history[app.historyIndex];
-      if (endsQuestion(entry, buzz.mode)) {
+      if (endsQuestion(entry, buzz)) {
         const next = finishBoard(buzz, app);
         // ボード解答の確定は、元に戻したときに押した順も出し直しているので、やり直すときは一緒に消す
         return reconcile(entry.result === 'board' ? clearOrder(next) : next, app);
       }
-      if (buzz.mode === 'endless' && entry?.result === 'wrong' && app.questionNo === buzz.questionNo
+      if (entry?.result === 'wrong' && app.questionNo === buzz.questionNo
         && !buzz.wrongOut.some((w) => w.entryIndex === app.historyIndex)) {
         return reconcile({ ...buzz, wrongOut: [...buzz.wrongOut, { targetId: entry.playerId, entryIndex: app.historyIndex }] }, app);
       }
@@ -164,7 +171,7 @@ export function buzzReducer(buzz, action, prevApp, app) {
       return reconcile(clearAll(finishBoard(buzz, app), app), app);
     case 'history/undo': {
       const undone = prevApp.history[prevApp.historyIndex];
-      if (!endsQuestion(undone, buzz.mode)) return reconcile(buzz, app);
+      if (!endsQuestion(undone, buzz)) return reconcile(buzz, app);
       // 前の問題へ戻る。今の問題の答えは片づけ、前の問題の答えが残っていれば出し直す（番号は新しくする）
       const board = emptyBoard(buzz.board);
       const done = buzz.boardDone;
@@ -236,8 +243,8 @@ export function lastAction(app) {
 
 // sessionStorage へ書く形。boardBoot は書かない（読み戻すときに新しく作る）
 export function serializeBuzz(buzz) {
-  const { order, baseAt, current, wrongOut, questionNo, epoch, testing, board, boardDone } = buzz;
-  return { order, baseAt, current, wrongOut, questionNo, epoch, testing, board, boardDone };
+  const { order, baseAt, current, wrongOut, questionNo, epoch, testing, board, boardDone, singleWrongs } = buzz;
+  return { order, baseAt, current, wrongOut, questionNo, epoch, testing, board, boardDone, singleWrongs };
 }
 
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -268,5 +275,6 @@ export function restoreBuzz(saved, app, { boardBoot, mode } = {}) {
     testing: saved.testing === true,
     board: (saved.questionNo === app.questionNo ? restoreBoard(saved.board) : null) ?? base.board,
     boardDone: restoreDone(saved.boardDone),
+    singleWrongs: Array.isArray(saved.singleWrongs) ? saved.singleWrongs.filter(isNum) : [],
   }, app);
 }

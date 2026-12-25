@@ -430,7 +430,10 @@ export function createBoardSession({
     conn.clientId = m.clientId;
     if (old != null && old !== connId) {
       conns.delete(old);
-      transport.close(old);
+      // 同じスマホで参加ページを2つ開いていると、つなぎ直すたびに互いを切り続ける。前のページには止まってもらう
+      // 同じページのつなぎ直しでは、スマホは前の接続をもう見ていないので届かない
+      send(old, msg('kicked', { code: 'otherTab' }));
+      closeLater(old);
     }
     // つなぎ直しで前の人を出し直しても、もう別の子機が選んでいれば取り返さない
     c.binding = m.role === 'player' && m.binding && resolveBinding(m.binding) && !holder(m.binding, c.clientId) ? m.binding : null;
@@ -575,7 +578,10 @@ export function createBoardSession({
     const same = m.boardBoot === buzz.boardBoot && m.epoch === buzz.epoch && m.stamp === stamp
       && (m.seen ?? null) === (buzz.current ?? null) && (!judging || m.target != null)
       // 確定だけは、見ていた印が今と同じときに限る（ボードとリモコンの両方で印を付けたとき）
-      && (m.op !== 'boardCommit' || m.rev === buzz.board.rev);
+      && (m.op !== 'boardCommit' || m.rev === buzz.board.rev)
+      // 押す直前に届いた答えが確かめないまま消えないように、消えるときは司会が確かめたものだけ受ける
+      && (m.op !== 'undo' || m.ok || !undoDropsAnswers(app, buzz))
+      && (m.op !== 'through' || m.ok || !throughDropsAnswers(app, buzz));
     if (!same) {
       send(c.connId, msg('stale', { seq: m.seq, boot: m.boot }));
       c.lastView = null;

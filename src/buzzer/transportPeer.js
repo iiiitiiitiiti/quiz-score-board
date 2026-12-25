@@ -143,7 +143,10 @@ export function createPeerTransport({ id = null } = {}) {
       }
     },
     close(connId) {
-      conns.get(connId)?.close();
+      const conn = conns.get(connId);
+      // 開く前に閉じると PeerJS は close を出さないので、ここで外す
+      conns.delete(connId);
+      conn?.close();
     },
     destroy() {
       if (destroyed) return;

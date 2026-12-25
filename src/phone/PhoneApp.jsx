@@ -60,6 +60,7 @@ const ERROR_TEXT = {
 const STOP_TEXT = {
   full: '満員です。押す人は15台、観戦の人は10台までです',
   byHost: 'ボードから外されました',
+  otherTab: 'このスマホで参加ページをもう1つ開いています。使わない方を閉じてください',
   version: 'ページを再読み込みしてください',
 };
 
@@ -157,7 +158,7 @@ function LinkBanner({ s }) {
   }
   const seconds = s.retryAt ? Math.max(0, Math.ceil((s.retryAt - clock.now()) / 1000)) : null;
   const why = s.signaling === 'disconnected'
-    ? 'つなぐ手続きのサービスに届いていません。インターネットを確かめてください'
+    ? 'つなぐ手続きのサービスに届いていません。Wi-Fi とモバイル回線を切り替えて試してください'
     : s.link === 'waiting'
       ? `つなぎ直します${seconds != null ? `（${seconds}秒後）` : ''}`
       : 'つないでいます…';
@@ -612,7 +613,7 @@ function Remote({ session, s }) {
   const r = s.remote;
   // 返事を待っているあいだは押せない
   const open = s.link === 'open' && r != null && s.notice !== 'sent';
-  const cmd = (op, targetId) => session.command(op, targetId);
+  const cmd = (op, targetId, options) => session.command(op, targetId, options);
   const others = r?.order.filter((o) => !o.current) ?? [];
   // 答える番の人の点と状態（通過席にいる・あと1つで失格 など）を、○✕を押す前に見られるようにする
   const cur = r?.current ? r.people.find((p) => p.id === r.current.targetId) ?? null : null;
@@ -620,10 +621,12 @@ function Remote({ session, s }) {
   const board = r?.board ?? null;
   const shown = board?.phase === 'shown';
   const through = () => {
-    if (!r.throughDrops || window.confirm(DROP_TEXT.through)) cmd('through');
+    if (!r.throughDrops) cmd('through');
+    else if (window.confirm(DROP_TEXT.through)) cmd('through', null, { confirmed: true });
   };
   const undo = () => {
-    if (!r.undoDrops || window.confirm(DROP_TEXT.undo)) cmd('undo');
+    if (!r.undoDrops) cmd('undo');
+    else if (window.confirm(DROP_TEXT.undo)) cmd('undo', null, { confirmed: true });
   };
   // 採点中の○✕は印を付けるだけ。同じ印をもう一度押すと外れる
   const judge = (p, mark) => {

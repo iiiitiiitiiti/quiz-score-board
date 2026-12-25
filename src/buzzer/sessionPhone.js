@@ -6,6 +6,8 @@ import { randomId } from './logic.js';
 const PING_MS = 2000;
 const NO_REPLY_MS = 5000; // 返事が無いと知らせる
 const REBUILD_MS = 15000; // 返事が無いまま、またはつながらないままなら作り直す
+const REDIAL_WAIT_MS = 8000; // 同じ Peer で呼び直して、つながりも断られもしなければ作り直す（居ない相手の知らせは5〜6秒で来る）
+const AFTER_FRONT_MS = 10000; // 画面が前に戻ってからこの間に切れたら、シグナリングも切れているとみなす
 const ACK_WAIT_MS = 1500;
 const BACKOFF_MAX_MS = 10000;
 
@@ -23,6 +25,7 @@ export function createPhoneSession({
   let pending = null; // 返事を待っている押し・司会の操作
   let pendingAnswer = null; // 返事を待っている答え。押しと同時に送れるよう別に持つ
   let lastPongAt = 0;
+  let frontAt = -Infinity; // 画面が前に戻った時刻
   let pingTimer = null;
   let rebuildTimer = null;
   let watchdog = null;
@@ -52,7 +55,7 @@ export function createPhoneSession({
     notice: null, // 押しと司会の操作の知らせ: sent / stale / unconfirmed / replaced
     answerNotice: null, // 答えの知らせ: sent / stale / unconfirmed
     pressedAt: 0,
-    stopReason: null, // full / byHost / version
+    stopReason: null, // full / byHost / otherTab / version
     error: null, // 名前を足せなかったなどの理由
   };
 
@@ -86,6 +89,47 @@ export function createPhoneSession({
     const delay = now ? 0 : Math.min(BACKOFF_MAX_MS, 1000 * 2 ** (attempt - 1)) + Math.floor(random() * 1000);
     set({ link: 'waiting', noReply: false, retryAt: clock.now() + delay });
     rebuildTimer = clock.setTimeout(build, delay);
+  }
+
+  // ボードだけが居なくなったとき。シグナリングにはつながっているので、同じ Peer のまま呼び直す
+  // 作り直すとシグナリングへ毎回つなぎに行く。同じ会場の全員がそれを続けると、回線ごと1時間ほど断られる（docs/decisions/015）
+  function redial() {
+    if (stopped) return;
+    if (!transport || s.signaling !== 'open') {
+      rebuild();
+      return;
+    }
+    // 裏に回っていたあいだにシグナリングも切れていて、まだ知らされていないことがある。待たずに1回だけ作り直す
+    if (clock.now() - frontAt < AFTER_FRONT_MS) {
+      frontAt = -Infinity;
+      rebuild({ now: true });
+      return;
+    }
+    clearTimers();
+    const old = connId;
+    connId = null;
+    if (old != null) transport.close(old);
+    attempt++;
+    const delay = Math.min(BACKOFF_MAX_MS, 1000 * 2 ** (attempt - 1)) + Math.floor(random() * 1000);
+    set({ link: 'waiting', noReply: false, retryAt: clock.now() + delay });
+    rebuildTimer = clock.setTimeout(dial, delay);
+  }
+
+  function dial() {
+    rebuildTimer = null;
+    if (stopped) return;
+    // 待っているあいだにシグナリングが切れていたら、作り直す
+    if (!transport || s.signaling !== 'open') {
+      teardown();
+      build();
+      return;
+    }
+    set({ link: 'connecting', retryAt: null });
+    connId = transport.connect(boardPeerId);
+    watchdog = clock.setTimeout(() => {
+      watchdog = null;
+      if (s.link !== 'open') rebuild();
+    }, REDIAL_WAIT_MS);
   }
 
   function sendHello() {
@@ -198,7 +242,7 @@ export function createPhoneSession({
         set({ role: 'viewer', remote: null, notice: null, error: 'hostMoved' });
         break;
       case 'kicked':
-        stop(m.code === 'full' ? 'full' : 'byHost');
+        stop(m.code === 'full' || m.code === 'otherTab' ? m.code : 'byHost');
         break;
       case 'error':
         if (m.code === 'version') stop('version');
@@ -227,7 +271,8 @@ export function createPhoneSession({
       if (t !== transport) return;
       set({ signaling: 'open' });
       // PeerJS はシグナリングのつなぎ直しでも open を出す。つながっている接続は捨てない
-      if (connId == null) connId = t.connect(boardPeerId);
+      // 呼び直しを待っているあいだは、その時刻まで待つ
+      if (connId == null && rebuildTimer == null) connId = t.connect(boardPeerId);
     });
     t.on('connection', (id) => {
       if (t !== transport || id !== connId) return;
@@ -249,10 +294,11 @@ export function createPhoneSession({
     });
     t.on('data', (id, m) => onData(t, id, m));
     t.on('close', (id) => {
-      if (t === transport && id === connId) rebuild();
+      if (t === transport && id === connId) redial();
     });
     t.on('connectError', () => {
-      if (t === transport) rebuild();
+      // 前の呼び出しの知らせが遅れて届いたものは捨てる
+      if (t === transport && rebuildTimer == null && s.link !== 'open') redial();
     });
     // つながらないまま止まっていたら作り直す
     watchdog = clock.setTimeout(() => {
@@ -317,7 +363,8 @@ export function createPhoneSession({
     submitAnswer,
     // 司会のリモコンの操作。見ていた画面の印を一緒に送り、親機で今の状態と違えば捨ててもらう
     // ○✕の target は省けば答える番の人。一覧から選んだ人に付けるときは渡す。換算は必ず一覧の人を渡す
-    command(op, targetId = null) {
+    // confirmed は、届いている答えが消えることを確かめたとき
+    command(op, targetId = null, { confirmed = false } = {}) {
       const r = s.remote;
       // 返事を待っているあいだは次を送らない（二度押しで2回目だけが取り消されるのを防ぐ）
       if (s.link !== 'open' || !r || s.role !== 'host' || pending) return false;
@@ -325,7 +372,7 @@ export function createPhoneSession({
       pending = { seq };
       const seen = r.current?.targetId ?? null;
       const target = op === 'correct' || op === 'wrong' ? targetId ?? seen : TARGET_OPS.includes(op) ? targetId : null;
-      send(msg('cmd', { op, seq, boot, boardBoot: r.boardBoot, epoch: r.epoch, stamp: r.stamp, seen, target, rev: r.board?.rev ?? null }));
+      send(msg('cmd', { op, seq, boot, boardBoot: r.boardBoot, epoch: r.epoch, stamp: r.stamp, seen, target, rev: r.board?.rev ?? null, ok: confirmed }));
       set({ notice: 'sent' });
       const mine = seq;
       if (ackTimer != null) clock.clearTimeout(ackTimer);
@@ -374,6 +421,7 @@ export function createPhoneSession({
     foreground() {
       if (stopped) return;
       if (s.link === 'open') {
+        frontAt = clock.now();
         lastPongAt = clock.now();
         if (pingTimer != null) clock.clearTimeout(pingTimer);
         ping();

@@ -1,7 +1,8 @@
 // 親機と子機のあいだのメッセージ（docs/design-buzzer.md「通信の約束」）
 // すべてに v（プロトコル版）と t（種類）を付ける
 // 2: 答えの送信に box（置き場の番号）を足し、早押しと答えの状態を並べて送るようにした
-export const PROTOCOL_VERSION = 2;
+// 3: 司会の操作に ok（答えが消えることを確かめたか）を足した
+export const PROTOCOL_VERSION = 3;
 export const NAME_MAX = 30;
 export const MAX_PLAYERS = 15;
 export const MAX_VIEWERS = 10;
@@ -65,7 +66,7 @@ export function checkFromPhone(m) {
     case 'cmd':
       return HOST_OPS.includes(m.op) && isInt(m.seq) && isStr(m.boot, 64) && typeof m.boardBoot === 'string'
         && isInt(m.epoch) && isInt(m.stamp) && (m.target == null || isStr(m.target)) && (m.seen == null || isStr(m.seen))
-        && (m.rev == null || isInt(m.rev))
+        && (m.rev == null || isInt(m.rev)) && (m.ok == null || typeof m.ok === 'boolean')
         ? m : null;
     // 司会が交代の頼みに答える。allow が true なら頼んだスマホへ司会を渡す
     case 'handover':

@@ -791,3 +791,87 @@ test('司会の交代を頼んでいるあいだに司会が切れたら、頼�
   assert.ok(h2.getState().remote);
   assert.deepEqual(t.board.getInfo().clients.filter((c) => c.role === 'host').map((c) => c.clientId), ['host2']);
 });
+
+// ---- 同じ会場の全員がシグナリングへつなぎに行き続けると、回線ごと断られる（docs/decisions/015） ----
+function countDials(t) {
+  const make = t.net.createTransport;
+  const count = { n: 0, hook: null };
+  t.net.createTransport = (opts) => {
+    if (opts.id == null) count.n++;
+    const tr = make(opts);
+    return count.hook ? count.hook(tr) : tr;
+  };
+  return count;
+}
+
+test('ボードが10分居なくても、子機はシグナリングへつなぎ直さずに呼び続け、戻ればつながる', () => {
+  const t = setup();
+  const dials = countDials(t);
+  const a = t.phone();
+  t.settle();
+  t.bind(a, 'A');
+  t.settle();
+  t.board.stop();
+  t.clock.advance(600000);
+  assert.notEqual(a.getState().link, 'open');
+  assert.equal(dials.n, 1);
+  const store2 = createStore(rootReducer, { app: t.store.getState().app, buzz: initialBuzz({ boardBoot: 'boot2' }) });
+  const board2 = createBoardSession({ store: store2, createTransport: t.net.createTransport, roomId: ROOM, clock: t.clock });
+  t.clock.advance(12000);
+  assert.equal(a.getState().link, 'open');
+  assert.equal(a.getState().view.me.name, 'A');
+  assert.equal(dials.n, 1);
+  board2.stop();
+});
+
+test('シグナリングも切れているときは Peer ごと作り直す', () => {
+  const t = setup();
+  const dials = countDials(t);
+  const a = t.phone();
+  t.settle();
+  t.bind(a, 'A');
+  t.settle();
+  for (const ep of t.net.peers.values()) if (ep.id.startsWith('phone')) ep.emit('signaling', 'disconnected');
+  t.net.cut(lastConn(a));
+  t.clock.advance(3000);
+  assert.equal(dials.n, 2);
+  assert.equal(a.getState().link, 'open');
+});
+
+test('呼び直しに何の返事も無ければ、8秒で Peer ごと作り直す', () => {
+  const t = setup();
+  const dials = countDials(t);
+  let silent = false;
+  dials.hook = (tr) => {
+    const connect = tr.connect;
+    tr.connect = (id) => (silent ? 'silent' : connect(id));
+    return tr;
+  };
+  const a = t.phone();
+  t.settle();
+  silent = true;
+  t.net.cut(lastConn(a));
+  t.clock.advance(2000);
+  assert.equal(dials.n, 1);
+  silent = false;
+  t.clock.advance(12000);
+  assert.equal(dials.n, 2);
+  assert.equal(a.getState().link, 'open');
+});
+
+test('画面が前に戻った直後に切れたら、待たずに Peer ごと1回だけ作り直す', () => {
+  const t = setup();
+  const dials = countDials(t);
+  const a = t.phone();
+  t.settle();
+  a.foreground();
+  t.clock.advance(1000);
+  t.net.cut(lastConn(a));
+  t.settle(200);
+  assert.equal(dials.n, 2);
+  assert.equal(a.getState().link, 'open');
+  t.net.cut(lastConn(a));
+  t.clock.advance(3000);
+  assert.equal(dials.n, 2);
+  assert.equal(a.getState().link, 'open');
+});

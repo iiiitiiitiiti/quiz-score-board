@@ -496,3 +496,69 @@ test('音: 1番・○・✕・採点の印で鳴り、元に戻す・やり直�
   assert.equal(cue(UNDO), null, '確定を元に戻すと印と押した順が戻るが、鳴らさない');
   assert.equal(cue(REOPEN), null);
 });
+
+// ── 繰り返しの試行で見つけた穴（2026-12-25） ──
+
+test('早押しを切ったあとに確定を元に戻しても、採点中のまま固まらない', () => {
+  let s = commit(mark(open(answer(start(), 'A', '東京'), 'A'), 'A', 'correct'));
+  s = run(run(s, { type: 'buzz/disable' }), UNDO);
+  assert.equal(s.buzz.board.phase, 'open');
+  assert.deepEqual(texts(s), []);
+  assert.equal(get(judge(s, 'A', 'correct'), 'A').correct, 1, '○✕を付けられる');
+});
+
+test('誤答のあとの設定を途中で変えても、✕を付けたときの設定で答えを片づける', () => {
+  const mode = (m) => ({ type: 'buzz/setMode', payload: { mode: m } });
+  // 次の人へ回る✕のあとに「1問1人まで」へ変えた: 同じ問題なので答えは残る
+  let s = run(answer(judge(start(), 'B', 'wrong'), 'A', '東京'), mode('single'));
+  assert.equal(undoDropsAnswers(s.app, s.buzz), false);
+  assert.deepEqual(texts(run(s, UNDO)), ['東京']);
+  // 「1問1人まで」の✕のあとに変えた: 前の問題へ戻るので、今の答えを片づけて前の答えを出し直す
+  s = judge(answer(run(start(), mode('single')), 'A', '1問目'), 'B', 'wrong');
+  s = run(answer(s, 'A', '2問目'), mode('endless'));
+  const saved = JSON.parse(JSON.stringify(serializeBuzz(s.buzz)));
+  for (const x of [s, { app: s.app, buzz: restoreBuzz(saved, s.app, { mode: 'endless' }) }]) {
+    assert.equal(undoDropsAnswers(x.app, x.buzz), true);
+    assert.deepEqual(texts(run(x, UNDO)), ['1問目']);
+  }
+});
+
+test('司会が元に戻す・スルーを押す直前に答えが届いたら、確かめるまで消さない', () => {
+  for (const op of ['undo', 'through']) {
+    const t = setup();
+    const a = t.phone('player', 'A');
+    const h = t.phone('host');
+    const s = () => t.store.getState();
+    if (op === 'undo') t.store.dispatch({ type: 'answer/record', payload: { playerId: id(s(), 'B'), result: 'correct' } });
+    t.settle();
+    const drops = () => h.getState().remote[`${op}Drops`];
+    assert.equal(drops(), false);
+    a.submitAnswer('東京');
+    h.command(op);
+    t.settle();
+    assert.deepEqual(texts(s()), ['東京'], op);
+    assert.equal(h.getState().notice, 'stale');
+    assert.equal(drops(), true);
+    h.command(op, null, { confirmed: true });
+    t.settle();
+    assert.deepEqual(texts(s()), [], op);
+  }
+});
+
+test('同じスマホで参加ページを2つ開くと、前のページは止まり、互いに切り合わない', () => {
+  const t = setup();
+  const a = t.phone('player', 'A');
+  const same = createPhoneSession({ createTransport: t.net.createTransport, roomId: 'room1', clientId: 'c1', role: 'player', binding: { kind: 'player', playerId: id(t.store.getState(), 'A') }, clock: t.clock, random: () => 0, onSave: () => {} });
+  let opened = 0;
+  let link = null;
+  same.subscribe(() => { const now = same.getState().link; if (now === 'open' && link !== 'open') opened++; link = now; });
+  same.start();
+  t.clock.advance(60000);
+  assert.deepEqual([a.getState().link, a.getState().stopReason], ['stopped', 'otherTab']);
+  assert.deepEqual([same.getState().link, opened], ['open', 1]);
+  // 前のページで「もう一度つなぐ」を押すと入れ替わる
+  a.retry();
+  t.clock.advance(5000);
+  assert.equal(a.getState().link, 'open');
+  assert.equal(same.getState().stopReason, 'otherTab');
+});

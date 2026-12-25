@@ -44,6 +44,10 @@
 - 今の問題に答えが届いているときに、前の問題へ「元に戻す」（`undoDropsAnswers()`）
 - 問題の数を使わないルールのスルー。履歴に残らないので元に戻せない（`throughDropsAnswers()`）
 
+リモコンは確かめたことを `cmd` の `ok` で送る。確かめていないのに答えが消えるとき（画面を見て押す直前に答えが届いたとき）は、ボードが受けずに最新の画面を返す。
+
+スマホ早押しを切ると、覚えておいた直前の1問（`boardDone`）も捨てる。切ったあとに元に戻して採点中へ入ると、操作する帯が無く何もできなくなるため。
+
 ## 状態
 
 `buzz.board`（早押しのスライス。sessionStorage に入る）に置く。いつもある。
@@ -86,7 +90,7 @@ boardDone: null | { at: 履歴の timestamp, board, order, baseAt, wrongOut }
 - 開く前の答えの中身を送るのは、送ったスマホ本人（`owners` と clientId が同じ）と司会だけ。観戦には開いた人の分だけ送る。司会は、ほかに司会のスマホが無ければ部屋の誰でも選べる。選ぶと開く前の答えが読めるので、本番は司会のスマホを先につないでおく（得点板のパネルに「司会あり」と出る）
 - 子機の知らせ（送っています・間に合わなかった など）は、押しと答えで別に持つ
 - 司会の操作 `cmd` は `boardOpen / boardOpenAll / boardReopen / boardRestWrong / boardCorrect / boardWrong / boardClear / boardCommit`。確定は見ていた印の番号（`rev`）が今と同じときだけ通す
-- 前の版の画面を開いたままのスマホには再読み込みを促す（`PROTOCOL_VERSION` 2）
+- 前の版の画面を開いたままのスマホには再読み込みを促す（`PROTOCOL_VERSION` 3）
 
 ## 音
 
