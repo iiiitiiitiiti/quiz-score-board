@@ -1,6 +1,7 @@
 import { finishWhere, isActive, FINISH_WON } from './helpers.js';
 
-// 連答は1人しか持てない。ほかの人が○を取るとその人の連答は0に戻る（✕やスルーでは戻らない）
+// ほかの人が○を取るとその人の連答は0に戻る（✕やスルーでは戻らない）。
+// 連答を持てるのは1人だけ。ただしボード解答で同時に○を取った人は、それぞれ連答が伸びる
 export default {
   id: '10hits',
   name: '10hits Combo',
@@ -11,23 +12,28 @@ export default {
     { key: 'target', label: '勝ち抜け点', default: 10, min: 1 },
     { key: 'winStreak', label: '勝ち抜けの連答数', default: 5, min: 2 },
   ],
-  answer(players, playerId, result, params, { question }) {
-    if (result === 'wrong') {
-      return players.map((p) => {
-        if (p.id !== playerId) return p;
+  answer(players, playerId, result, params, ctx) {
+    return this.answerAll(players, { [playerId]: result }, params, ctx);
+  },
+  // marks は { [id]: 'correct' | 'wrong' }。○の組・✕の組をそれぞれ1回と数える
+  answerAll(players, marks, params, { question }) {
+    const anyCorrect = players.some((p) => marks[p.id] === 'correct');
+    const next = players.map((p) => {
+      const mark = marks[p.id];
+      if (mark === 'correct') {
+        const streak = p.streak + 1;
+        return { ...p, streak, score: p.score + streak - 1, correct: p.correct + 1 };
+      }
+      if (mark === 'wrong') {
         const wrong = p.wrong + 1;
         return { ...p, wrong, streak: 0, restUntil: question + wrong };
-      });
-    }
-    const next = players.map((p) => {
-      if (p.id !== playerId) return p.streak > 0 ? { ...p, streak: 0 } : p;
-      const streak = p.streak + 1;
-      return { ...p, streak, score: p.score + streak - 1, correct: p.correct + 1 };
+      }
+      return anyCorrect && p.streak > 0 ? { ...p, streak: 0 } : p;
     });
     return finishWhere(
       next,
       FINISH_WON,
-      (p) => p.id === playerId && (p.streak >= params.winStreak || p.score >= params.target)
+      (p) => marks[p.id] === 'correct' && (p.streak >= params.winStreak || p.score >= params.target)
     );
   },
   compare(a, b) {

@@ -60,12 +60,17 @@ export default {
     { key: 'gap', label: '線を引く点差', default: 3, min: 1 },
     { key: 'maxWrong', label: '失格の✕の数（0なら無し）', default: 5, min: 0 },
   ],
-  answer(players, playerId, result, params, { question }) {
-    if (result === 'correct') {
-      return settleLines(updatePlayer(players, playerId, (p) => ({ score: p.score + 1, correct: p.correct + 1 })), params);
-    }
-    const others = players.filter((p) => isActive(p) && p.id !== playerId).length;
-    const next = updatePlayer(players, playerId, (p) => ({ wrong: p.wrong + 1, restUntil: question + others }));
+  answer(players, playerId, result, params, ctx) {
+    return this.answerAll(players, { [playerId]: result }, params, ctx);
+  },
+  // marks は { [id]: 'correct' | 'wrong' }。○の組・✕の組をそれぞれ1回と数える
+  answerAll(players, marks, params, { question }) {
+    const active = players.filter(isActive).length;
+    const next = players.map((p) => {
+      if (marks[p.id] === 'correct') return { ...p, score: p.score + 1, correct: p.correct + 1 };
+      if (marks[p.id] === 'wrong') return { ...p, wrong: p.wrong + 1, restUntil: question + active - 1 };
+      return p;
+    });
     return settleLines(outByWrong(next, params.maxWrong), params);
   },
   compare(a, b) {

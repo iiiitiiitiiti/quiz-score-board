@@ -56,30 +56,29 @@ export default {
     { id: 'general', label: '一般形', params: { up: 3, blocker: 'all', generalWrong: 'minus', passWrong: 'minus', maxWrong: 0 } },
     { id: 'manob', label: 'マンオブ風', params: { up: 2, blocker: 'one-below', generalWrong: 'cross', passWrong: 'zero', maxWrong: 3 } },
   ],
-  answer(players, playerId, result, params) {
-    const me = players.find((p) => p.id === playerId);
-    const seated = inPassSeat(me, params);
-
-    if (result === 'correct') {
-      if (seated) {
-        return players.map((p) => (p.id === playerId ? { ...p, correct: p.correct + 1, finish: FINISH_WON } : p));
+  answer(players, playerId, result, params, ctx) {
+    return this.answerAll(players, { [playerId]: result }, params, ctx);
+  },
+  // marks は { [id]: 'correct' | 'wrong' }。○の組・✕の組をそれぞれ1回と数える
+  answerAll(players, marks, params) {
+    // 阻止されるのは、この問題の前から通過席にいて○を取らなかった人だけ
+    const block = players.some((p) => marks[p.id] === 'correct' && canBlock(p, players, params));
+    const next = players.map((p) => {
+      const mark = marks[p.id];
+      const seated = inPassSeat(p, params);
+      if (mark === 'correct') {
+        return seated
+          ? { ...p, correct: p.correct + 1, finish: FINISH_WON }
+          : { ...p, score: p.score + 1, correct: p.correct + 1 };
       }
-      const block = canBlock(me, players, params);
-      return players.map((p) => {
-        if (p.id === playerId) return { ...p, score: p.score + 1, correct: p.correct + 1 };
-        if (block && inPassSeat(p, params)) return { ...p, score: 0 };
-        return p;
-      });
-    }
-
-    let next;
-    if (seated && params.passWrong === 'zero') {
-      next = players.map((p) => (p.id === playerId ? { ...p, score: 0 } : p));
-    } else if (!seated && params.generalWrong === 'cross') {
-      next = players.map((p) => (p.id === playerId ? { ...p, wrong: p.wrong + 1 } : p));
-    } else {
-      next = players.map((p) => (p.id === playerId ? { ...p, score: p.score - 1, wrong: p.wrong + 1 } : p));
-    }
+      let q = p;
+      if (mark === 'wrong') {
+        if (seated && params.passWrong === 'zero') q = { ...p, score: 0 };
+        else if (!seated && params.generalWrong === 'cross') q = { ...p, wrong: p.wrong + 1 };
+        else q = { ...p, score: p.score - 1, wrong: p.wrong + 1 };
+      }
+      return block && seated ? { ...q, score: 0 } : q;
+    });
     return outByWrong(next, params.maxWrong);
   },
   compare(a, b) {

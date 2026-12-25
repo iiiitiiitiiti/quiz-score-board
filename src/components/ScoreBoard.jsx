@@ -52,7 +52,7 @@ function useFlipAnimation(containerRef, layoutKey) {
   });
 }
 
-export default function ScoreBoard({ players, rule, questionNo, answeringId = null, buzzOrder = null, dispatch, onWinner }) {
+export default function ScoreBoard({ players, rule, questionNo, answeringId = null, buzzOrder = null, boardOf = null, dispatch, onWinner }) {
   const dragFromRef = useRef(null);
   const [dragFrom, setDragFrom] = useState(null);
   const [insertAt, setInsertAt] = useState(null);
@@ -131,7 +131,7 @@ export default function ScoreBoard({ players, rule, questionNo, answeringId = nu
   return (
     <div>
       {/* 得点順は、問題番号とスルーの行の右に並べる（試合中に使う操作を得点板のすぐ上の1行にまとめる） */}
-      <QuestionBar rule={rule} players={players} questionNo={questionNo} dispatch={dispatch}>
+      <QuestionBar rule={rule} players={players} questionNo={questionNo} dispatch={dispatch} paused={boardOf != null}>
         <button
           type="button"
           onClick={handleSortToggle}
@@ -192,7 +192,7 @@ export default function ScoreBoard({ players, rule, questionNo, answeringId = nu
                         style={{ right: at === g.list.length - 1 ? 2 : -9 }}
                       />
                     )}
-                    <PlayerCard player={player} players={players} rule={rule} questionNo={questionNo} answering={player.id === answeringId} order={buzzOrder?.[player.id] ?? null} dispatch={dispatch} isSorting={sortedByScore} onWinner={() => onWinner(player)} />
+                    <PlayerCard player={player} players={players} rule={rule} questionNo={questionNo} answering={player.id === answeringId} order={buzzOrder?.[player.id] ?? null} board={boardOf?.(player.id) ?? null} dispatch={dispatch} isSorting={sortedByScore} onWinner={() => onWinner(player)} />
                   </div>
                 );
               })}

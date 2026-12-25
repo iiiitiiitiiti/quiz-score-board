@@ -1,5 +1,5 @@
 import { initialState, clampIndex, withStarterTeams, QUESTION_PLACEHOLDER_INDEX } from './initialState.js';
-import { PLAY_FIELDS, applyAnswer, initialPlayFields, normalizeRule, getRule, poolKey } from '../rules/index.js';
+import { PLAY_FIELDS, applyAnswer, applyBoardAnswers, initialPlayFields, normalizeRule, getRule, poolKey } from '../rules/index.js';
 
 // 変わったプレイヤーの PLAY_FIELDS だけを前後の値で残す
 function diffPlayers(before, after) {
@@ -151,6 +151,21 @@ export function appReducer(state, action) {
         history,
         historyIndex: history.length - 1,
       };
+    }
+
+    // ボード解答の1問分。全員の○✕を1件の履歴にまとめ、元に戻すも1回で全員分が戻る
+    case 'answer/board': {
+      const next = applyBoardAnswers(state.rule, state.players, state.questionNo, action.payload.marks);
+      if (!next) return state;
+      const history = state.history.slice(0, state.historyIndex + 1).concat({
+        type: 'answer/record',
+        playerId: null,
+        result: 'board',
+        changes: diffPlayers(state.players, next.players),
+        questionNo: { before: state.questionNo, after: next.questionNo },
+        timestamp: Date.now(),
+      });
+      return { ...state, players: next.players, questionNo: next.questionNo, history, historyIndex: history.length - 1 };
     }
 
     case 'history/undo': {

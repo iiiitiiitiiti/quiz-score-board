@@ -11,29 +11,24 @@ export default {
     { key: 'stages', label: '段階の数', default: 3, min: 1 },
     { key: 'maxWrong', label: '失格の誤答数（0なら無し）', default: 3, min: 0 },
   ],
-  answer(players, playerId, result, params) {
-    if (result === 'wrong') {
-      const next = players.map((p) => (p.id === playerId ? { ...p, wrong: p.wrong + 1 } : p));
-      return outByWrong(next, params.maxWrong);
-    }
-    const me = players.find((p) => p.id === playerId);
-    const score = me.score + 1;
-    if (score < me.stage + 1) {
-      return players.map((p) => (p.id === playerId ? { ...p, score, correct: p.correct + 1 } : p));
-    }
-    const stage = me.stage + 1;
-    return players.map((p) => {
-      if (p.id === playerId) {
-        return {
-          ...p,
-          score: 0,
-          stage,
-          correct: p.correct + 1,
-          finish: stage >= params.stages ? FINISH_WON : p.finish,
-        };
+  answer(players, playerId, result, params, ctx) {
+    return this.answerAll(players, { [playerId]: result }, params, ctx);
+  },
+  // marks は { [id]: 'correct' | 'wrong' }。○の組・✕の組をそれぞれ1回と数える
+  answerAll(players, marks, params) {
+    const clears = (p) => marks[p.id] === 'correct' && p.score + 1 >= p.stage + 1;
+    const anyClear = players.some(clears);
+    const next = players.map((p) => {
+      const mark = marks[p.id];
+      if (mark === 'correct') {
+        if (!clears(p)) return { ...p, score: p.score + 1, correct: p.correct + 1 };
+        const stage = p.stage + 1;
+        return { ...p, score: 0, stage, correct: p.correct + 1, finish: stage >= params.stages ? FINISH_WON : p.finish };
       }
-      return isActive(p) ? { ...p, score: 0 } : p;
+      const q = mark === 'wrong' ? { ...p, wrong: p.wrong + 1 } : p;
+      return anyClear && isActive(p) ? { ...q, score: 0 } : q;
     });
+    return outByWrong(next, params.maxWrong);
   },
   compare(a, b) {
     return b.stage - a.stage || b.score - a.score || a.wrong - b.wrong;

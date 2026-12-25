@@ -133,6 +133,19 @@ function PlayerCardShell({ player, locked, finish, answering, order, badges, isS
   );
 }
 
+// ボード解答の答え（締め切ったあと）。画面のコピーにも写す
+function BoardText({ board, labels }) {
+  const tone = board.mark === 'correct' ? 'border-ok bg-ok/10' : board.mark === 'wrong' ? 'border-ng bg-ng/10' : 'border-panel-edge bg-stage';
+  return (
+    <div className={`w-full min-h-16 flex items-center justify-center gap-2 rounded-xl border-2 px-2 py-2 transition-colors ${tone}`}>
+      {board.mark && <span className={`shrink-0 text-2xl font-black leading-none ${board.mark === 'correct' ? 'text-ok' : 'text-ng'}`}>{labels[board.mark]}</span>}
+      <span className={`min-w-0 text-center leading-snug wrap-anywhere text-balance [line-break:strict] ${board.text == null ? 'text-sm text-ink-dim' : board.text.length > 6 ? 'text-lg font-bold text-ink' : 'text-2xl font-black text-ink'}`}>
+        {board.text ?? '答えなし'}
+      </span>
+    </div>
+  );
+}
+
 function ScoreDisplay({ view }) {
   if (view.kind === 'circle') {
     return (
@@ -165,14 +178,18 @@ function ScoreDisplay({ view }) {
   );
 }
 
-export default function PlayerCard({ player, players, rule, questionNo, answering = false, order = null, dispatch, isSorting, onWinner }) {
+export default function PlayerCard({ player, players, rule, questionNo, answering = false, order = null, board = null, dispatch, isSorting, onWinner }) {
   const locked = player.locked ?? false;
   const def = getRule(rule.id);
   const view = playerView(rule, player, players, questionNo);
   // 勝ち負けの決まった人は reducer でも受け付けない。ボタンも止めて見た目で分かるようにする
   // 問題数の上限に達したら全員止める。休み中は○✕だけ止め、換算はできる（条件は eligibility.js にまとめてある）
   const convertDisabled = canConvert({ rule, players, questionNo }, player.id) != null;
-  const disabled = canJudge({ rule, players, questionNo }, player.id) != null;
+  const cannotJudge = canJudge({ rule, players, questionNo }, player.id) != null;
+  // ボード解答の受け付け中は○✕を止め、締め切ったあとは「印を付ける」に変える（点に入るのは確定したとき）
+  const marking = board?.phase === 'shown';
+  const disabled = cannotJudge || board?.phase === 'open';
+  const pressed = (result) => (marking ? board.mark === result : undefined);
 
   const finishBadge =
     player.finish === FINISH_WON
@@ -183,6 +200,11 @@ export default function PlayerCard({ player, players, rule, questionNo, answerin
 
   const handleAnswer = (result) => {
     if (disabled) return;
+    if (marking) {
+      // 同じ印をもう一度押すと外れる
+      dispatch({ type: 'buzz/boardMark', payload: { targetId: player.id, mark: board.mark === result ? null : result } });
+      return;
+    }
     dispatch({ type: 'answer/record', payload: { playerId: player.id, result } });
   };
 
@@ -211,7 +233,8 @@ export default function PlayerCard({ player, players, rule, questionNo, answerin
         <button
           onClick={() => handleAnswer('wrong')}
           disabled={disabled}
-          className="flex-1 flex items-center justify-center py-2 rounded-xl bg-panel-edge/60 hover:bg-panel-edge text-ink font-bold text-base transition-colors active:scale-95 disabled:cursor-not-allowed"
+          aria-pressed={pressed('wrong')}
+          className={`flex-1 flex items-center justify-center py-2 rounded-xl font-bold text-base transition-colors active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 ${pressed('wrong') ? 'bg-ng text-white' : 'bg-panel-edge/60 hover:bg-panel-edge text-ink'}`}
           aria-label={`${player.name} のスコアを減らす`}
         >
           {def.labels.wrong}
@@ -219,7 +242,8 @@ export default function PlayerCard({ player, players, rule, questionNo, answerin
         <button
           onClick={() => handleAnswer('correct')}
           disabled={disabled}
-          className="flex-1 flex items-center justify-center py-2 rounded-xl bg-lamp hover:bg-lamp/85 text-stage font-bold text-base transition-colors active:scale-95 disabled:cursor-not-allowed"
+          aria-pressed={pressed('correct')}
+          className={`flex-1 flex items-center justify-center py-2 rounded-xl font-bold text-base transition-colors active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 ${pressed('correct') ? 'bg-ok text-white' : 'bg-lamp hover:bg-lamp/85 text-stage'}`}
           aria-label={`${player.name} のスコアを増やす`}
         >
           {def.labels.correct}
@@ -230,7 +254,8 @@ export default function PlayerCard({ player, players, rule, questionNo, answerin
         <button
           onClick={() => handleAnswer('correct')}
           disabled={disabled}
-          className="flex-1 flex items-center justify-center py-2 rounded-xl bg-ok/15 hover:bg-ok/30 text-ok font-bold text-xl border border-ok/40 transition-colors active:scale-95 disabled:cursor-not-allowed disabled:opacity-50"
+          aria-pressed={pressed('correct')}
+          className={`flex-1 flex items-center justify-center py-2 rounded-xl font-bold text-xl border border-ok/40 transition-colors active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 ${pressed('correct') ? 'bg-ok text-white' : 'bg-ok/15 hover:bg-ok/30 text-ok'}`}
           aria-label={`${player.name} に${def.labels.correct}`}
         >
           {def.labels.correct}
@@ -238,7 +263,8 @@ export default function PlayerCard({ player, players, rule, questionNo, answerin
         <button
           onClick={() => handleAnswer('wrong')}
           disabled={disabled}
-          className="flex-1 flex items-center justify-center py-2 rounded-xl bg-ng/15 hover:bg-ng/30 text-ng font-bold text-xl border border-ng/40 transition-colors active:scale-95 disabled:cursor-not-allowed disabled:opacity-50"
+          aria-pressed={pressed('wrong')}
+          className={`flex-1 flex items-center justify-center py-2 rounded-xl font-bold text-xl border border-ng/40 transition-colors active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 ${pressed('wrong') ? 'bg-ng text-white' : 'bg-ng/15 hover:bg-ng/30 text-ng'}`}
           aria-label={`${player.name} に${def.labels.wrong}`}
         >
           {def.labels.wrong}
@@ -269,7 +295,7 @@ export default function PlayerCard({ player, players, rule, questionNo, answerin
       finish={player.finish}
       answering={answering}
       order={order}
-      badges={[...finishBadge, ...view.badges]}
+      badges={[...(board?.phase === 'open' && board.sent ? [{ label: '送信済み', tone: 'ok' }] : []), ...finishBadge, ...view.badges]}
       isSorting={isSorting}
       onRemove={handleRemove}
       onToggleLock={handleToggleLock}
@@ -279,6 +305,7 @@ export default function PlayerCard({ player, players, rule, questionNo, answerin
     >
       <ScoreDisplay view={view} />
       <p className="h-5 text-sm text-ink-dim tabular-nums leading-5">{view.sub ?? ''}</p>
+      {marking && <BoardText board={board} labels={def.labels} />}
     </PlayerCardShell>
   );
 }

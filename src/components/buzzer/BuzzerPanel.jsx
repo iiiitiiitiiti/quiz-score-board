@@ -1,9 +1,10 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { Check, ChevronDown, Copy, RefreshCw, UserX, Smartphone, Eye, SkipForward, RotateCcw, Volume2, Gamepad2 } from 'lucide-react';
+import { Check, ChevronDown, Copy, RefreshCw, UserX, Smartphone, Eye, SkipForward, RotateCcw, Volume2, Gamepad2, PencilLine } from 'lucide-react';
 import Tooltip from '../Tooltip.jsx';
 import { joinUrl } from '../../buzzer/boardRuntime.js';
 import { getRule } from '../../rules/index.js';
 import { throughAction, canThrough } from '../../buzzer/actions.js';
+import { canStartBoard, supportsBoard } from '../../buzzer/boardAnswer.js';
 import { audioReady, subscribeAudio, unlockAudio } from '../../buzzer/sound.js';
 
 const SMALL_BUTTON = 'flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-panel-edge/60 hover:bg-panel-edge text-ink text-sm font-semibold transition-colors active:scale-95 disabled:cursor-not-allowed disabled:opacity-50';
@@ -155,13 +156,19 @@ export default function BuzzerPanel({ runtime, roomId, app, buzz, dispatch, open
               音を有効にする
             </button>
           )}
+          {supportsBoard(app.rule) && (
+            <button type="button" onClick={() => dispatch({ type: 'buzz/boardStart' })} disabled={!canStartBoard(app, buzz)} className={SMALL_BUTTON} title="全員がスマホで答えを書き、締め切ると一斉に表示します">
+              <PencilLine size={15} />
+              ボード解答
+            </button>
+          )}
           {showThrough && (
-            <button type="button" onClick={() => dispatch(throughAction(app))} disabled={!canThrough(app)} className={SMALL_BUTTON} aria-label="スルー（S キー）">
+            <button type="button" onClick={() => dispatch(throughAction(app))} disabled={!canThrough(app) || buzz.board != null} className={SMALL_BUTTON} aria-label="スルー（S キー）">
               <SkipForward size={15} />
               スルー
             </button>
           )}
-          <button type="button" onClick={() => dispatch({ type: 'buzz/reset' })} className={SMALL_BUTTON} aria-label="押した順をリセット（R キー）">
+          <button type="button" onClick={() => dispatch({ type: 'buzz/reset' })} disabled={buzz.board != null} className={SMALL_BUTTON} aria-label="押した順をリセット（R キー）">
             <RotateCcw size={15} />
             リセット
           </button>
@@ -214,6 +221,7 @@ export default function BuzzerPanel({ runtime, roomId, app, buzz, dispatch, open
                       type="checkbox"
                       role="switch"
                       checked={buzz.testing}
+                      disabled={buzz.board != null}
                       onChange={(e) => dispatch({ type: 'buzz/setTesting', payload: { testing: e.target.checked } })}
                       aria-describedby="buzz-test-help"
                       className="peer sr-only"

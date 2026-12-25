@@ -1,5 +1,5 @@
 import { initialState, withStarterTeams, QUESTION_PLACEHOLDER_INDEX } from './initialState.js';
-import { PLAY_FIELDS, FINISH_VALUES, ANSWER_RESULTS, initialPlayFields, normalizeRule, defaultRule } from '../rules/index.js';
+import { PLAY_FIELDS, FINISH_VALUES, HISTORY_RESULTS, initialPlayFields, normalizeRule, defaultRule } from '../rules/index.js';
 
 const STORAGE_KEY = 'quiz-scoreboard:v1';
 
@@ -107,7 +107,7 @@ function sanitizeHistoryEntry(h) {
     };
   }
   if (h.type === 'answer/record') {
-    if (!ANSWER_RESULTS.includes(h.result) || !Array.isArray(h.changes)) return null;
+    if (!HISTORY_RESULTS.includes(h.result) || !Array.isArray(h.changes)) return null;
     const q = h.questionNo ?? {};
     return {
       type: 'answer/record',

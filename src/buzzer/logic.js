@@ -3,6 +3,7 @@
 import { getRule, poolKey, isActive, playerView, topZone, FINISH_WON, FINISH_OUT } from '../rules/index.js';
 import { isSlotLocked } from '../rules/aql.js';
 import { canPress } from './eligibility.js';
+import { boardReducer, pruneBoard, restoreBoard, supportsBoard } from './boardAnswer.js';
 
 export const BUZZ_MODES = ['endless', 'single'];
 
@@ -24,6 +25,8 @@ export function initialBuzz({ boardBoot = randomId(12), mode = 'endless' } = {})
     boardBoot,
     epoch: 0,
     testing: false,
+    board: null, // ボード解答（src/buzzer/boardAnswer.js）。使っていないときは null
+    boardDone: null, // 確定した直前のボード解答 { at: 履歴の timestamp, board }。元に戻すと、印を付け直せる画面へ戻す
   };
 }
 
@@ -33,7 +36,7 @@ function clearOrder(buzz) {
 }
 
 function clearAll(buzz, app) {
-  return { ...clearOrder(buzz), wrongOut: [], questionNo: app.questionNo };
+  return { ...clearOrder(buzz), wrongOut: [], questionNo: app.questionNo, board: null };
 }
 
 function sameWrongOut(a, b) {
@@ -48,6 +51,12 @@ function reconcile(buzz, app) {
 
   if (app.questionNo !== next.questionNo) {
     next = { ...next, wrongOut: [], questionNo: app.questionNo };
+    // 問題が変わったら、前の問題のボード解答は終わる
+    if (next.board) next = { ...clearOrder(next), board: null };
+  }
+  if (next.board) {
+    const board = supportsBoard(app.rule) ? pruneBoard(next.board, ids) : null;
+    if (board !== next.board) next = { ...next, board };
   }
 
   // ✕の項目は、その位置の履歴がまだ有効で、同じ人への✕のときだけ残す（undo・削除で外れる）
@@ -71,6 +80,7 @@ function reconcile(buzz, app) {
 // prevApp と app はアプリの action の前後。アプリが変わらなかったら prevApp === app
 export function buzzReducer(buzz, action, prevApp, app) {
   const changed = prevApp !== app;
+  if (action.type.startsWith('buzz/board')) return boardReducer(buzz, action, app);
   switch (action.type) {
     case 'buzz/press': {
       const { targetId, at } = action.payload;
@@ -125,6 +135,14 @@ export function buzzReducer(buzz, action, prevApp, app) {
       }
       return reconcile(buzz, app);
     }
+    case 'answer/board':
+      return reconcile({ ...clearAll(buzz, app), boardDone: { at: app.history[app.historyIndex].timestamp, board: buzz.board } }, app);
+    case 'history/undo': {
+      const undone = prevApp.history[prevApp.historyIndex];
+      const done = buzz.boardDone;
+      if (undone?.result !== 'board' || !done || done.at !== undone.timestamp) return reconcile(buzz, app);
+      return reconcile({ ...clearAll(buzz, app), testing: false, board: done.board }, app);
+    }
     case 'rule/set':
     case 'scores/reset':
     case 'app/clear':
@@ -175,19 +193,19 @@ export function personState(app, target) {
 }
 
 // 元に戻せる直前の操作（司会のリモコンに「今何が入ったか」を出す）。まだ無ければ null
-// result は correct / wrong / through / convert。name はスルーと、もう居ない人では空
+// result は correct / wrong / through / convert / board（ボード解答）。name はスルーとボード解答と、もう居ない人では空
 export function lastAction(app) {
   const entry = app.historyIndex >= 0 ? app.history[app.historyIndex] : null;
   if (!entry) return null;
-  if (entry.result === 'through') return { result: 'through', name: '' };
+  if (entry.result === 'through' || entry.result === 'board') return { result: entry.result, name: '' };
   const target = (app[poolKey(app.rule)] ?? []).find((p) => p.id === entry.playerId);
   return { result: entry.result, name: targetName(app, target) };
 }
 
 // sessionStorage へ書く形。boardBoot は書かない（読み戻すときに新しく作る）
 export function serializeBuzz(buzz) {
-  const { order, baseAt, current, wrongOut, questionNo, epoch, testing } = buzz;
-  return { order, baseAt, current, wrongOut, questionNo, epoch, testing };
+  const { order, baseAt, current, wrongOut, questionNo, epoch, testing, board, boardDone } = buzz;
+  return { order, baseAt, current, wrongOut, questionNo, epoch, testing, board, boardDone };
 }
 
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -211,5 +229,9 @@ export function restoreBuzz(saved, app, { boardBoot, mode } = {}) {
     questionNo: app.questionNo,
     epoch: Number.isInteger(saved.epoch) ? saved.epoch : 0,
     testing: saved.testing === true,
+    board: saved.questionNo === app.questionNo ? restoreBoard(saved.board) : null,
+    boardDone: isNum(saved.boardDone?.at) && restoreBoard(saved.boardDone.board)
+      ? { at: saved.boardDone.at, board: restoreBoard(saved.boardDone.board) }
+      : null,
   }, app);
 }

@@ -39,6 +39,9 @@ export const RULES = [
 // 押したボタンの種類。through（スルー）と convert（換算）は問題の数を使うルールだけ
 export const ANSWER_RESULTS = ['correct', 'wrong', 'through', 'convert'];
 
+// 履歴に残る種類。board はボード解答の1問分で、applyBoardAnswers() が作る
+export const HISTORY_RESULTS = [...ANSWER_RESULTS, 'board'];
+
 export const DEFAULT_RULE_ID = freeScore.id;
 
 const RULES_BY_ID = Object.fromEntries(RULES.map((r) => [r.id, r]));
@@ -131,7 +134,14 @@ export function applyAnswer(rule, players, questionNo, playerId, result) {
   }
   if (!next) return null;
 
-  // 勝ち抜け・失格が決まった人に順番を付ける。同時に決まった人は同じ番号
+  return {
+    players: numberFinishes(players, next),
+    questionNo: result === 'correct' ? questionNo + 1 : questionNo,
+  };
+}
+
+// 勝ち抜け・失格が決まった人に順番を付ける。同時に決まった人は同じ番号
+function numberFinishes(players, next) {
   // 済んだ人を削除しても番号が重ならないよう、人数と付いている最大の番号の大きい方から続ける
   const counts = {};
   for (const f of [FINISH_WON, FINISH_OUT]) {
@@ -139,18 +149,35 @@ export function applyAnswer(rule, players, questionNo, playerId, result) {
     counts[f] = Math.max(done.length, ...done.map((p) => p.finishOrder ?? 0));
   }
   const beforeById = new Map(players.map((p) => [p.id, p]));
-  const numbered = next.map((p) => {
+  return next.map((p) => {
     const before = beforeById.get(p.id);
     if (before?.finish === FINISH_NONE && p.finish !== FINISH_NONE) {
       return { ...p, finishOrder: counts[p.finish] + 1 };
     }
     return p;
   });
+}
 
-  return {
-    players: numbered,
-    questionNo: result === 'correct' ? questionNo + 1 : questionNo,
-  };
+// ボード解答: 全員の○✕を1問分としてまとめて入れる（docs/spec-board-answer.md「1問分のまとめ方」）
+// marks は { [playerId]: 'correct' | 'wrong' }。答えられない人の印は無視する。印が無くても問題は1つ進む
+// 並び順で結果が変わらないよう、ほかの人にも及ぶルールは answerAll() で○の組・✕の組を1回ずつと数える
+export function applyBoardAnswers(rule, players, questionNo, marks) {
+  const def = getRule(rule.id);
+  if (def.usesTeams || isOver(rule, questionNo)) return null;
+  const valid = {};
+  for (const p of players) {
+    const mark = Object.hasOwn(marks, p.id) ? marks[p.id] : null;
+    if ((mark === 'correct' || mark === 'wrong') && isActive(p) && !isResting(p, questionNo)) valid[p.id] = mark;
+  }
+  const ids = Object.keys(valid);
+  const ctx = { question: questionNo + 1 };
+  let next = players;
+  if (ids.length > 0) {
+    next = def.answerAll
+      ? def.answerAll(players, valid, rule.params, ctx)
+      : ids.reduce((list, id) => def.answer(list, id, valid[id], rule.params, ctx), players);
+  }
+  return { players: numberFinishes(players, next), questionNo: questionNo + 1 };
 }
 
 // 「得点順」の並び: 勝ち抜けた順 → ルールごとの成績 → 失格（後に落ちた人が上）

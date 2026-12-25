@@ -5,6 +5,7 @@ import { formatGap, ordinal } from '../buzzer/actions.js';
 import { NAME_MAX } from '../buzzer/protocol.js';
 import { colorOf, loadButtonLook, saveButtonLook } from './buttonLook.js';
 import ButtonSettings from './ButtonSettings.jsx';
+import { AnswerForm, AnswerShown, WatchAnswers } from './BoardAnswer.jsx';
 
 const clock = {
   now: () => performance.timeOrigin + performance.now(),
@@ -479,6 +480,25 @@ function Buzzer({ session, s }) {
   );
 }
 
+// ボード解答のあいだ、早押しボタンの代わりに出す画面
+function BoardAnswer({ session, s }) {
+  const { me, status, epoch } = s.view;
+  return (
+    <Screen>
+      <LinkBanner s={s} />
+      <header className="flex items-start gap-3 px-4 pt-3">
+        <div className="flex-1 min-w-0">
+          <p className="text-lg font-bold truncate">{me.name}</p>
+          <StateLine badges={me.badges} sub={me.sub} className="mt-1" />
+        </div>
+        <p className="text-2xl font-black text-lamp tabular-nums">{me.score}</p>
+      </header>
+      {/* 問題が変わったら（epoch が変わったら）書きかけを消す */}
+      {status.kind === 'write' ? <AnswerForm key={epoch} session={session} s={s} /> : <AnswerShown s={s} labels={status.labels} />}
+    </Screen>
+  );
+}
+
 function Watch({ session, s }) {
   const w = s.watch;
   return (
@@ -490,7 +510,7 @@ function Watch({ session, s }) {
           {w?.question && <p className="text-lg font-black text-lamp">{w.question}</p>}
         </header>
         {s.error === 'hostMoved' && <p className="text-sm font-bold text-lamp">司会をほかのスマホに渡しました</p>}
-        <section aria-label="押した順" className="rounded-2xl bg-panel border border-panel-edge p-3">
+        {w?.board ? <WatchAnswers board={w.board} labels={w.board.labels} /> : <section aria-label="押した順" className="rounded-2xl bg-panel border border-panel-edge p-3">
           {w?.testing ? (
             <p className="text-ink-dim font-bold">接続テスト中</p>
           ) : !w || w.order.length === 0 ? (
@@ -506,7 +526,7 @@ function Watch({ session, s }) {
               ))}
             </ol>
           )}
-        </section>
+        </section>}
         <section aria-label="点数" className="flex flex-col gap-1.5">
           {(w?.rows ?? []).map((r, i) => (
             <div key={`${r.name}-${i}`} className="rounded-xl bg-panel border border-panel-edge px-3 py-2">
@@ -539,6 +559,7 @@ function Watch({ session, s }) {
 function lastText(last, labels) {
   if (!last) return '';
   if (last.result === 'through') return 'スルー';
+  if (last.result === 'board') return 'ボード解答';
   if (last.result === 'convert') return last.name ? `${last.name} の換算` : '換算';
   const mark = last.result === 'correct' ? labels.correct : labels.wrong;
   return last.name ? `${last.name} に ${mark}` : mark;
@@ -556,6 +577,18 @@ function Remote({ session, s }) {
   // 答える番の人の点と状態（通過席にいる・あと1つで失格 など）を、○✕を押す前に見られるようにする
   const cur = r?.current ? r.people.find((p) => p.id === r.current.targetId) ?? null : null;
   const last = r ? lastText(r.last, r.labels) : '';
+  const board = r?.board ?? null;
+  const shown = board?.phase === 'shown';
+  const cancelBoard = () => {
+    if (board.sent > 0 && !window.confirm('ボード解答をやめますか？ 届いた答えは消え、点数は変わりません。')) return;
+    cmd('boardCancel');
+  };
+  // 表示中の○✕は印を付けるだけ。同じ印をもう一度押すと外れる
+  const judge = (p, mark) => {
+    if (!board) cmd(mark, p.id);
+    else if (p.board.mark === mark) cmd('boardClear', p.id);
+    else cmd(mark === 'correct' ? 'boardCorrect' : 'boardWrong', p.id);
+  };
   return (
     <Screen>
       <LinkBanner s={s} />
@@ -579,6 +612,26 @@ function Remote({ session, s }) {
           </section>
         )}
 
+        {board ? (
+          <section className="rounded-2xl border-2 border-lamp bg-lamp/10 p-4 flex flex-col gap-3">
+            <p className="font-bold">ボード解答</p>
+            <p aria-live="polite" className="text-lg tabular-nums">
+              {shown
+                ? `${r.labels.correct}：${board.correct}人・${r.labels.wrong}：${board.wrong}人${board.left > 0 ? `・印なし：${board.left}人` : ''}`
+                : `送った人 ${board.sent} / ${board.total}人`}
+            </p>
+            <button type="button" onClick={() => cmd(shown ? 'boardCommit' : 'boardClose')} disabled={!open} className={`${REMOTE_BUTTON} h-16 bg-lamp text-stage text-xl`}>
+              {shown ? '点数に入れて次へ' : '締め切って表示'}
+            </button>
+            {shown && (
+              <div className="grid grid-cols-2 gap-3">
+                <button type="button" onClick={() => cmd('boardReopen')} disabled={!open} className={`${REMOTE_BUTTON} h-12 bg-panel border border-panel-edge text-base`}>受け付けに戻す</button>
+                <button type="button" onClick={() => cmd('boardRestWrong')} disabled={!open || board.left === 0} className={`${REMOTE_BUTTON} h-12 bg-panel border border-panel-edge text-base`}>残りを全員 {r.labels.wrong}</button>
+              </div>
+            )}
+            <button type="button" onClick={cancelBoard} disabled={!open} className={`${REMOTE_BUTTON} h-12 bg-panel border border-panel-edge`}>やめる</button>
+          </section>
+        ) : <>
         <section aria-live="polite" className={`rounded-2xl border-2 px-4 py-3 min-h-[5.5rem] flex items-center gap-3 ${r?.current ? 'border-ok bg-ok/10' : 'border-panel-edge bg-panel'}`}>
           {r?.current ? (
             <>
@@ -616,7 +669,11 @@ function Remote({ session, s }) {
           </p>
           <button type="button" onClick={() => cmd('undo')} disabled={!open || !r.canUndo} className={`${REMOTE_BUTTON} h-12 bg-panel border border-panel-edge text-base text-ink-dim`}>元に戻す</button>
           <button type="button" onClick={() => cmd('redo')} disabled={!open || !r.canRedo} className={`${REMOTE_BUTTON} h-12 bg-panel border border-panel-edge text-base text-ink-dim`}>やり直し</button>
+          {r?.hasBoard && (
+            <button type="button" onClick={() => cmd('boardStart')} disabled={!open || !r.canBoard} className={`${REMOTE_BUTTON} col-span-2 h-12 bg-lamp/15 text-lamp text-base`}>ボード解答を始める</button>
+          )}
         </div>
+        </>}
         {s.notice === 'stale' && <p className="text-sm font-bold text-ng">ボードの様子が変わっていたので取り消しました。画面を見てもう一度押してください</p>}
         {s.notice === 'unconfirmed' && <p className="text-sm font-bold text-ng">届いたか確かめられません。ボードを見てください</p>}
 
@@ -637,14 +694,18 @@ function Remote({ session, s }) {
                 <li key={p.id} className={`flex items-center gap-2 px-3 py-2 ${r.current?.targetId === p.id ? 'bg-ok/10' : ''}`}>
                   <div className="flex-1 min-w-0">
                     <p className="font-semibold break-words">{p.name}</p>
-                    <StateLine badges={p.badges} sub={p.sub} className="mt-1" />
+                    {shown ? (
+                      <p className={`mt-0.5 wrap-anywhere [line-break:strict] ${p.board.text != null ? 'text-lg font-black' : 'text-sm text-ink-dim'}`}>{p.board.text ?? '答えなし'}</p>
+                    ) : (
+                      <StateLine badges={board && p.board.sent ? [{ label: '送信済み', tone: 'ok' }, ...p.badges] : p.badges} sub={p.sub} className="mt-1" />
+                    )}
                   </div>
                   <span className="text-sm font-bold text-lamp tabular-nums whitespace-nowrap">{p.score}</span>
                   {r.hasConvert && (
                     <button type="button" onClick={() => cmd('convert', p.id)} disabled={!open || !p.canConvert} aria-label={`${p.name}のためた○を点に換える`} className={`${REMOTE_BUTTON} h-11 px-2 bg-lamp/15 text-lamp text-sm whitespace-nowrap`}>換算</button>
                   )}
-                  <button type="button" onClick={() => cmd('correct', p.id)} disabled={!open || !p.canJudge} aria-label={`${p.name}に${r.labels.correct}`} className={`${REMOTE_BUTTON} h-11 w-12 bg-ok/15 text-ok text-xl`}>{r.labels.correct}</button>
-                  <button type="button" onClick={() => cmd('wrong', p.id)} disabled={!open || !p.canJudge} aria-label={`${p.name}に${r.labels.wrong}`} className={`${REMOTE_BUTTON} h-11 w-12 bg-ng/15 text-ng text-xl`}>{r.labels.wrong}</button>
+                  <button type="button" onClick={() => judge(p, 'correct')} disabled={!open || !p.canJudge || (board && !shown)} aria-pressed={shown ? p.board.mark === 'correct' : undefined} aria-label={`${p.name}に${r.labels.correct}`} className={`${REMOTE_BUTTON} h-11 w-12 text-xl ${shown && p.board.mark === 'correct' ? 'bg-ok text-white' : 'bg-ok/15 text-ok'}`}>{r.labels.correct}</button>
+                  <button type="button" onClick={() => judge(p, 'wrong')} disabled={!open || !p.canJudge || (board && !shown)} aria-pressed={shown ? p.board.mark === 'wrong' : undefined} aria-label={`${p.name}に${r.labels.wrong}`} className={`${REMOTE_BUTTON} h-11 w-12 text-xl ${shown && p.board.mark === 'wrong' ? 'bg-ng text-white' : 'bg-ng/15 text-ng'}`}>{r.labels.wrong}</button>
                 </li>
               ))}
             </ul>
@@ -686,6 +747,7 @@ function PhoneMain({ session }) {
   if (!s.role) return <RoleChooser session={session} s={s} />;
   if (s.role === 'viewer') return <Watch session={session} s={s} />;
   if (!s.binding || !s.view?.me) return <Join session={session} s={s} />;
+  if (s.view.status.kind === 'write' || s.view.status.kind === 'shown') return <BoardAnswer session={session} s={s} />;
   return <Buzzer session={session} s={s} />;
 }
 

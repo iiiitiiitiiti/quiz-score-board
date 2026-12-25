@@ -9,18 +9,19 @@ export default {
   initialPlayer(params) {
     return { score: params.life };
   },
-  answer(players, playerId, result) {
-    let next;
-    if (result === 'correct') {
-      next = players.map((p) => {
-        if (p.id === playerId) return { ...p, correct: p.correct + 1 };
-        return isActive(p) ? { ...p, score: Math.max(p.score - 1, 0) } : p;
-      });
-    } else {
-      next = players.map((p) =>
-        p.id === playerId ? { ...p, score: Math.max(p.score - 1, 0), wrong: p.wrong + 1 } : p
-      );
-    }
+  answer(players, playerId, result, params, ctx) {
+    return this.answerAll(players, { [playerId]: result }, params, ctx);
+  },
+  // marks は { [id]: 'correct' | 'wrong' }。○の組・✕の組をそれぞれ1回と数える
+  answerAll(players, marks) {
+    const anyCorrect = players.some((p) => marks[p.id] === 'correct');
+    let next = players.map((p) => {
+      const mark = marks[p.id];
+      if (mark === 'correct') return { ...p, correct: p.correct + 1 };
+      const minus = (anyCorrect && isActive(p) ? 1 : 0) + (mark === 'wrong' ? 1 : 0);
+      if (minus === 0) return p;
+      return { ...p, score: Math.max(p.score - minus, 0), wrong: p.wrong + (mark === 'wrong' ? 1 : 0) };
+    });
     next = next.map((p) => (isActive(p) && p.score <= 0 ? { ...p, finish: FINISH_OUT } : p));
     // 2人以上いて残りが1人になったら、その人が勝ち抜け
     const alive = next.filter(isActive);

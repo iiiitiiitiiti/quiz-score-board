@@ -14,11 +14,13 @@ import Toast from './components/Toast.jsx';
 import { getRule, playerView, poolKey } from './rules/index.js';
 import { copyScreenshot } from './lib/screenshot.js';
 import BuzzerPanel from './components/buzzer/BuzzerPanel.jsx';
+import BoardAnswerBar from './components/buzzer/BoardAnswerBar.jsx';
 import BuzzerSwitchDialog from './components/buzzer/BuzzerSwitchDialog.jsx';
 import { startBuzzer, stopBuzzer, subscribeRuntime, getRuntime } from './buzzer/boardRuntime.js';
 import { loadBuzzerSettings, saveBuzzerSettings } from './buzzer/storage.js';
 import { randomId, orderRows } from './buzzer/logic.js';
 import { keyToBuzzAction } from './buzzer/keys.js';
+import { boardEntry } from './buzzer/boardAnswer.js';
 import { canJudge } from './buzzer/eligibility.js';
 import { throughAction, canThrough } from './buzzer/actions.js';
 import { unlockAudio } from './buzzer/sound.js';
@@ -76,6 +78,8 @@ function App({ store }) {
       const kind = keyToBuzzAction(e, { modalOpen });
       if (!kind) return;
       const { app, buzz: b } = store.getState();
+      // ボード解答のあいだは早押しの操作を止める
+      if (b.board) return;
       if (kind === 'reset') store.dispatch({ type: 'buzz/reset' });
       else if (kind === 'through') {
         if (!canThrough(app)) return;
@@ -117,8 +121,12 @@ function App({ store }) {
   // 着順はカードの名前のところに出す（帯は置かない）
   const buzzOrder = buzzer.enabled ? Object.fromEntries(orderRows(buzz, state).map((r) => [r.targetId, r])) : null;
 
-  const canUndo = state.historyIndex >= 0;
-  const canRedo = state.historyIndex < state.history.length - 1;
+  // ボード解答のあいだは、カードに答えを出し、元に戻す・やり直しを止める
+  const boardOn = buzzer.enabled && buzz.board != null;
+  const boardOf = boardOn ? (id) => boardEntry(state, buzz, id) : null;
+
+  const canUndo = !boardOn && state.historyIndex >= 0;
+  const canRedo = !boardOn && state.historyIndex < state.history.length - 1;
 
   const usesTeams = getRule(state.rule.id).usesTeams ?? false;
   const pool = state[poolKey(state.rule)];
@@ -296,6 +304,8 @@ function App({ store }) {
           />
         )}
 
+        {boardOn && <BoardAnswerBar app={state} buzz={buzz} dispatch={dispatch} />}
+
         {usesTeams ? (
           <TeamBoard dispatch={dispatch} teams={state.teams} slots={state.slots} rule={state.rule} questionNo={state.questionNo} answeringId={buzzer.enabled ? buzz.current : null} buzzOrder={buzzOrder} editable={canEditTeams(state)} onWinner={setWinner} />
         ) : (
@@ -305,6 +315,7 @@ function App({ store }) {
             questionNo={state.questionNo}
             answeringId={buzzer.enabled ? buzz.current : null}
             buzzOrder={buzzOrder}
+            boardOf={boardOf}
             dispatch={dispatch}
             onWinner={(p) => setWinner({ name: p.name, summary: playerView(state.rule, p, state.players).summary })}
           />

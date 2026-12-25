@@ -1,6 +1,6 @@
 // 子機（スマホ）の接続管理（docs/design-buzzer.md「session」）
 // つなぎ直しと、親機から届いた表示の受け取りを受け持つ。transport と時計は引数で受ける
-import { msg, createJoiner, PEER_PREFIX } from './protocol.js';
+import { msg, createJoiner, PEER_PREFIX, TARGET_OPS } from './protocol.js';
 import { randomId } from './logic.js';
 
 const PING_MS = 2000;
@@ -246,6 +246,22 @@ export function createPhoneSession({
     }, REBUILD_MS);
   }
 
+  // 押す人からの送信（押し・答え）。見ていた問題の印を付け、返事が無ければ「確かめられない」にする
+  function sendFromPlayer(t, body = {}) {
+    if (s.link !== 'open' || !s.view || s.role !== 'player') return false;
+    seq++;
+    pending = { seq };
+    send(msg(t, { seq, boot, boardBoot: s.view.boardBoot, epoch: s.view.epoch, ...body }));
+    set({ notice: 'sent', pressedAt: clock.now() });
+    const mine = seq;
+    if (ackTimer != null) clock.clearTimeout(ackTimer);
+    ackTimer = clock.setTimeout(() => {
+      ackTimer = null;
+      if (pending?.seq === mine) set({ notice: 'unconfirmed' });
+    }, ACK_WAIT_MS);
+    return true;
+  }
+
   function stop(reason) {
     stopped = true;
     teardown();
@@ -265,20 +281,9 @@ export function createPhoneSession({
       build();
     },
     // 押す。送れたら true
-    press() {
-      if (s.link !== 'open' || !s.view || s.role !== 'player') return false;
-      seq++;
-      pending = { seq };
-      send(msg('press', { seq, boot, boardBoot: s.view.boardBoot, epoch: s.view.epoch }));
-      set({ notice: 'sent', pressedAt: clock.now() });
-      const mine = seq;
-      if (ackTimer != null) clock.clearTimeout(ackTimer);
-      ackTimer = clock.setTimeout(() => {
-        ackTimer = null;
-        if (pending?.seq === mine) set({ notice: 'unconfirmed' });
-      }, ACK_WAIT_MS);
-      return true;
-    },
+    press: () => sendFromPlayer('press'),
+    // ボード解答の答えを送る。送れたら true
+    submitAnswer: (text) => sendFromPlayer('answer', { text }),
     // 司会のリモコンの操作。見ていた画面の印を一緒に送り、親機で今の状態と違えば捨ててもらう
     // ○✕の target は省けば答える番の人。一覧から選んだ人に付けるときは渡す。換算は必ず一覧の人を渡す
     command(op, targetId = null) {
@@ -288,8 +293,8 @@ export function createPhoneSession({
       seq++;
       pending = { seq };
       const seen = r.current?.targetId ?? null;
-      const target = op === 'correct' || op === 'wrong' ? targetId ?? seen : op === 'convert' ? targetId : null;
-      send(msg('cmd', { op, seq, boot, boardBoot: r.boardBoot, epoch: r.epoch, stamp: r.stamp, seen, target }));
+      const target = op === 'correct' || op === 'wrong' ? targetId ?? seen : TARGET_OPS.includes(op) ? targetId : null;
+      send(msg('cmd', { op, seq, boot, boardBoot: r.boardBoot, epoch: r.epoch, stamp: r.stamp, seen, target, rev: r.board?.rev ?? null }));
       set({ notice: 'sent' });
       const mine = seq;
       if (ackTimer != null) clock.clearTimeout(ackTimer);
