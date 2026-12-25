@@ -46,10 +46,13 @@
 - スマホの押す画面と司会のリモコンには、ボードのカードと同じ札と1行を `personState()`（`src/buzzer/logic.js`）で送る。**カードに札を足したら、ルールの `view()` の `badges` か `personState()` に足す**（カードの JSX だけに足すとスマホに出ない）。リモコンの「直前の操作」は `lastAction()`
 - 早押しの状態（押した順・答える番・その問題で誤答した人）は `buzzReducer` がアプリの action の前後を見て進める。アプリの state には入れない。新しい action を足したら、押した順を消すか・誤答済みをどうするかを `src/buzzer/logic.js` の遷移と合わせる
 - 押す人のスマホの「ボタンの設定」（形・色・画面のどこでも押せる）は `src/phone/buttonLook.js` と `ButtonSettings.jsx`。そのスマホの localStorage（`quiz-scoreboard:phone-look:v1`）だけに置き、ボードへ送らない。**押す入口は1つにする**（どこでも押せるときは画面、切れているときはボタンの pointerdown。両方で受けると1回で2回送る）。`isPrimary` で指を絞らない（持つ指が画面に触れていると、押す指が2本目になって捨てられる）。色の候補を足すときは状態の色（緑・紺・灰・黄）と見分けがつくものにする
-- **ボード解答**（全員がスマホで答えを打つ）の状態は `buzz.board`、判定は `src/buzzer/boardAnswer.js`。仕様は `docs/spec-board-answer.md`、判断は `docs/decisions/013_board-answer.md`。
-  - 途中で受けない action は `blockedByBoard()` が `rootReducer` で止める。**問題を進める・戻す action を足したらここにも足す**（漏れると集めた答えが消える）
+- **ボード解答**（全員がスマホで答えを打つ）の状態は `buzz.board`（いつもある。null にならない）、判定は `src/buzzer/boardAnswer.js`。仕様は `docs/spec-board-answer.md`、判断は `docs/decisions/013_board-answer.md` と `014_board-answer-always-open.md`。
+  - 受け付け中（`phase: 'open'`）は早押しも○✕もふだんどおり。1人でも開くと採点中（`'shown'`）になり、全員締め切る。採点中に受けない action は `blockedByBoard()` が `rootReducer` で止める。**問題を進める・戻す action を足したらここにも足す**
+  - **問題を終える action を足したら `finishBoard()`（`logic.js`）を通す。** 答えをしまって空の置き場に替え、元に戻したときに出し直す。通さないと、早押しの○の押し間違いで集めた答えが戻らなくなる
+  - 答えの照合は置き場の番号 `board.no` で行う。`epoch` は押した順のリセットでも進むので使わない
   - **ほかの人の点にも及ぶルールを足すときは `answerAll()` を書く**（○の組・✕の組を1回ずつと数える。`answer()` は1人分の `answerAll()` を呼ぶ）。自分の値しか変えないルールは `answer()` だけでよい
-  - 締め切る前の答えの中身は、送ったスマホ本人にしか送らない
+  - 開く前の答えの中身は、送ったスマホ本人と司会にしか送らない
+- 音を鳴らすかどうかは `src/buzzer/soundCue.js`（前後の状態を見る純関数）、音そのものは `sound.js`
 - 通信は transport・session・logic の3層。session は偽の transport と時計（`tests/fakeNet.js`）で node から試せる（`tests/buzzer-session.test.js`）。PeerJS に触るのは `transportPeer.js` だけ
 - 全員を中継（Cloudflare Realtime TURN）経由でつなぐ。入場券は `turn-worker/`（Cloudflare Pages の `qsb-turn`。鍵は Pages の secret）が配り、`src/buzzer/ice.js` が受け取る。取れなければ直接つなぐ。窓口を直したら `cd turn-worker && npx wrangler pages deploy --branch main`。判断は `docs/decisions/006_buzzer-relay-for-everyone.md`
 - シグナリング（0.peerjs.com）が切れても Peer を destroy しない（データ接続まで閉じるため）。親機は同じ peer ID（`qsb-` + 部屋ID）を使い続ける

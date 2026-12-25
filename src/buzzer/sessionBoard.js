@@ -3,8 +3,8 @@
 import { getRule, poolKey, playerView, comparePlayers, questionLimit, isOver } from '../rules/index.js';
 import { teamResults } from '../rules/aql.js';
 import { canPress, canJudge, canConvert, reasonText, findTarget } from './eligibility.js';
-import { orderRows, targetName, personState, lastAction } from './logic.js';
-import { boardCounts, boardEntry, canStartBoard, commitAction, supportsBoard } from './boardAnswer.js';
+import { orderRows, targetName, personState, lastAction, undoDropsAnswers, throughDropsAnswers } from './logic.js';
+import { boardCounts, boardEntry, commitAction, hasAnswers, supportsBoard } from './boardAnswer.js';
 import { throughAction, canThrough } from './actions.js';
 import {
   msg, checkFromPhone, TARGET_OPS, cleanName, splitMessage, PEER_PREFIX, MAX_PLAYERS, MAX_VIEWERS, MAX_HOSTS,
@@ -143,20 +143,33 @@ export function createBoardSession({
     // 点のほかに、ボードのカードと同じ札と1行（通過席・休み・誤答で3✕ など）も送る
     const me = { name: displayName(c), score: scoreText(app, target), binding: c.binding, ...personState(app, target) };
     if (buzz.testing) return msg('view', { ...base, me, status: { kind: 'test' } });
-    const entry = boardEntry(app, buzz, targetId);
-    if (entry?.phase === 'shown' && (entry.able || entry.sent)) {
-      return msg('view', { ...base, me, status: { kind: 'shown', text: entry.text, mark: entry.mark, labels: getRule(app.rule.id).labels } });
-    }
-    if (entry?.phase === 'open' && canJudge(app, targetId) == null) {
-      // 答えの中身を返すのは、それを送ったスマホにだけ（同じ名前を選んだ別のスマホには、送信済みとだけ伝える）
-      const own = buzz.board.owners[targetId] === c.clientId;
-      return msg('view', { ...base, me, status: { kind: 'write', sent: entry.sent, text: own ? buzz.board.answers[targetId] : null } });
-    }
+    const board = viewBoard(c, targetId);
     const row = orderRows(buzz, app).find((r) => r.targetId === targetId);
-    if (row) return msg('view', { ...base, me, status: { kind: 'order', n: row.n, gapMs: row.gapMs, current: row.current } });
+    if (row) return msg('view', { ...base, me, board, status: { kind: 'order', n: row.n, gapMs: row.gapMs, current: row.current } });
     const reason = canPress(app, buzz, targetId);
-    if (reason) return msg('view', { ...base, me, status: { kind: 'blocked', reason: reasonText(reason, app, targetId) } });
-    return msg('view', { ...base, me, status: { kind: 'ready' } });
+    if (reason) return msg('view', { ...base, me, board, status: { kind: 'blocked', reason: reasonText(reason, app, targetId) } });
+    if (buzz.board.phase === 'shown') return msg('view', { ...base, me, board, status: { kind: 'blocked', reason: '採点中' } });
+    return msg('view', { ...base, me, board, status: { kind: 'ready' } });
+  }
+
+  // 押す人のスマホに送るボード解答。早押しの状態（status）と並べて送り、スマホの側で画面を切り替える
+  function viewBoard(c, targetId) {
+    const { app, buzz } = state();
+    if (!supportsBoard(app.rule)) return null;
+    const { phase, sent, opened, mark } = boardEntry(app, buzz, targetId);
+    const reason = canPress(app, buzz, targetId);
+    // 開く前の中身を返すのは、それを送ったスマホにだけ（同じ名前を選んだ別のスマホには、送信済みとだけ伝える）
+    const own = buzz.board.owners[targetId] === c.clientId;
+    return {
+      no: buzz.board.no,
+      phase,
+      reason: reason ? reasonText(reason, app, targetId) : null,
+      sent,
+      text: own || opened ? buzz.board.answers[targetId] ?? null : null,
+      opened,
+      mark,
+      labels: getRule(app.rule.id).labels,
+    };
   }
 
   function buildWatch() {
@@ -175,12 +188,16 @@ export function createBoardSession({
       rows = [...pool].sort((a, b) => comparePlayers(app.rule, a, b)).map((p) => ({ name: p.name, score: scoreText(app, p) }));
     }
     const limit = questionLimit(app.rule);
-    const board = buzz.board && {
+    // 誰かが答えを送ったか、採点に入ったら出す。中身は開いた人の分だけ
+    const board = supportsBoard(app.rule) && (hasAnswers(buzz.board) || buzz.board.phase === 'shown') ? {
       phase: buzz.board.phase,
       ...boardCounts(app, buzz),
       labels: def.labels,
-      rows: app.players.map((p) => ({ name: p.name, ...boardEntry(app, buzz, p.id) })),
-    };
+      rows: app.players.map((p) => {
+        const { sent, text, mark } = boardEntry(app, buzz, p.id);
+        return { name: p.name, sent, text, mark };
+      }),
+    } : null;
     return msg('watch', {
       boardBoot: buzz.boardBoot,
       title: app.title,
@@ -201,6 +218,8 @@ export function createBoardSession({
     const current = rows.find((r) => r.current) ?? null;
     const q = app.currentIndex >= 0 ? app.questions[app.currentIndex] : null;
     const hasConvert = Boolean(def.convert);
+    const hasBoard = supportsBoard(app.rule);
+    const scoring = buzz.board.phase === 'shown';
     return msg('remote', {
       boardBoot: buzz.boardBoot,
       epoch: buzz.epoch,
@@ -209,13 +228,14 @@ export function createBoardSession({
       labels: { correct: def.labels.correct, wrong: def.labels.wrong },
       current: current ? { targetId: current.targetId, n: current.n, name: current.name } : null,
       canJudge: current != null && canJudge(app, current.targetId) == null,
-      canThrough: canThrough(app) && !buzz.board,
-      // ボード解答。使っていないときは null。始められるルールかどうかは hasBoard
-      board: buzz.board ? { phase: buzz.board.phase, rev: buzz.board.rev, ...boardCounts(app, buzz) } : null,
-      hasBoard: supportsBoard(app.rule),
-      canBoard: canStartBoard(app, buzz),
-      canUndo: !buzz.board && app.historyIndex >= 0,
-      canRedo: !buzz.board && app.historyIndex < app.history.length - 1,
+      canThrough: canThrough(app) && !scoring,
+      // ボード解答。使えないルールでは null
+      board: hasBoard ? { phase: buzz.board.phase, rev: buzz.board.rev, ...boardCounts(app, buzz) } : null,
+      canUndo: !scoring && app.historyIndex >= 0,
+      // 届いている答えが消える操作は、リモコンでも確かめてから送る
+      undoDrops: undoDropsAnswers(app, buzz),
+      throughDrops: throughDropsAnswers(app, buzz),
+      canRedo: !scoring && app.historyIndex < app.history.length - 1,
       // 元に戻せる直前の操作。押した○✕が誰に入ったかをリモコンで確かめられるようにする
       last: lastAction(app),
       // 換算のあるルール（ポイント換算）だけ、一覧に換算ボタンを出す
@@ -231,7 +251,8 @@ export function createBoardSession({
         name: targetName(app, p),
         score: scoreText(app, p),
         canJudge: canJudge(app, p.id) == null,
-        board: boardEntry(app, buzz, p.id),
+        // 司会にだけは、開く前の答えの中身も送る（誰を開くか選ぶため）
+        board: hasBoard ? boardEntry(app, buzz, p.id, { peek: true }) : null,
         canConvert: hasConvert && canConvert(app, p.id) == null,
         // ボードのカードと同じ札と1行（通過席・休み・失格の危機 など）
         ...personState(app, p),
@@ -487,8 +508,8 @@ export function createBoardSession({
     select(c, { kind: 'member', slotId: slot.id, name });
   }
 
-  // 同じ送信の重複と、前の問題・前の段階で送られたものを捨てる。今受けてよければ true
-  function accept(c, m) {
+  // 同じ送信の重複と、前の問題・前の段階で送られたもの（fresh が false）を捨てる。今受けてよければ true
+  function accept(c, m, fresh) {
     const seen = c.seen.get(m.boot) ?? -1;
     if (m.seq <= seen) {
       send(c.connId, msg('ack', { seq: m.seq, boot: m.boot }));
@@ -497,9 +518,7 @@ export function createBoardSession({
     c.seen.set(m.boot, m.seq);
     if (c.seen.size > 8) c.seen.delete(c.seen.keys().next().value);
 
-    const { buzz } = state();
-    // 送信待ちに詰まって遅れて届いた押しが、次の問題の1番にならないように捨てる
-    if (m.boardBoot !== buzz.boardBoot || m.epoch !== buzz.epoch) {
+    if (m.boardBoot !== state().buzz.boardBoot || !fresh) {
       send(c.connId, msg('stale', { seq: m.seq, boot: m.boot }));
       c.lastView = null;
       flushClient(c);
@@ -511,7 +530,9 @@ export function createBoardSession({
 
   // ボード解答の答え。書き直しは後から届いた方で置き換える
   function answer(c, m) {
-    if (!accept(c, m)) return;
+    // epoch は押した順のリセットでも進むので見ない。問題が替わったか、もう開き始めたかだけを見る
+    const { board } = state().buzz;
+    if (!accept(c, m, m.box === board.no && board.phase === 'open')) return;
     const targetId = resolveBinding(c.binding);
     if (targetId) store.dispatch({ type: 'buzz/boardAnswer', payload: { targetId, text: m.text, clientId: c.clientId } });
     // 受け付けなかったときも今の状態を返す
@@ -520,7 +541,8 @@ export function createBoardSession({
   }
 
   function press(c, m, at) {
-    if (!accept(c, m)) return;
+    // 送信待ちに詰まって遅れて届いた押しが、次の問題の1番にならないように捨てる
+    if (!accept(c, m, m.epoch === state().buzz.epoch)) return;
     if (state().buzz.testing) {
       c.flashAt = at;
       emit();
@@ -553,7 +575,7 @@ export function createBoardSession({
     const same = m.boardBoot === buzz.boardBoot && m.epoch === buzz.epoch && m.stamp === stamp
       && (m.seen ?? null) === (buzz.current ?? null) && (!judging || m.target != null)
       // 確定だけは、見ていた印が今と同じときに限る（ボードとリモコンの両方で印を付けたとき）
-      && (m.op !== 'boardCommit' || m.rev === buzz.board?.rev);
+      && (m.op !== 'boardCommit' || m.rev === buzz.board.rev);
     if (!same) {
       send(c.connId, msg('stale', { seq: m.seq, boot: m.boot }));
       c.lastView = null;
@@ -585,15 +607,14 @@ export function createBoardSession({
     const { app, buzz } = state();
     const mark = (value) => store.dispatch({ type: 'buzz/boardMark', payload: { targetId: m.target, mark: value } });
     switch (m.op) {
-      case 'boardStart': store.dispatch({ type: 'buzz/boardStart' }); break;
-      case 'boardClose': store.dispatch({ type: 'buzz/boardClose' }); break;
-      case 'boardCancel': store.dispatch({ type: 'buzz/boardCancel' }); break;
+      case 'boardOpen': store.dispatch({ type: 'buzz/boardOpen', payload: { targetId: m.target } }); break;
+      case 'boardOpenAll': store.dispatch({ type: 'buzz/boardOpenAll' }); break;
       case 'boardReopen': store.dispatch({ type: 'buzz/boardReopen' }); break;
       case 'boardRestWrong': store.dispatch({ type: 'buzz/boardRestWrong' }); break;
       case 'boardCorrect': mark('correct'); break;
       case 'boardWrong': mark('wrong'); break;
       case 'boardClear': mark(null); break;
-      case 'boardCommit': if (buzz.board?.phase === 'shown') store.dispatch(commitAction(app, buzz)); break;
+      case 'boardCommit': if (buzz.board.phase === 'shown') store.dispatch(commitAction(app, buzz)); break;
       default: break;
     }
   }

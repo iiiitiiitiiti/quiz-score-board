@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Coins, Lock, LockOpen, Trash2, Trophy } from 'lucide-react';
+import { Coins, Lock, LockOpen, PencilLine, Trash2, Trophy } from 'lucide-react';
 import Tooltip from './Tooltip.jsx';
 import { getRule, playerView, FINISH_WON, FINISH_OUT } from '../rules/index.js';
 import BuzzOrderBadge from './buzzer/BuzzOrderBadge.jsx';
@@ -133,11 +133,29 @@ function PlayerCardShell({ player, locked, finish, answering, order, badges, isS
   );
 }
 
-// ボード解答の答え（締め切ったあと）。画面のコピーにも写す
-function BoardText({ board, labels }) {
+// ボード解答の枠。答えが届くと「答えを開く」、開くと答えと○✕の印になる。開いた答えは画面のコピーにも写す
+// 早押しの最中に答えが届いてもカードの高さが変わらないよう、答えが無いときも同じ高さを空けておく
+function BoardBox({ board, labels, name, onOpen }) {
+  if (board.canOpen) {
+    return (
+      <div data-share-hide className="w-full h-14">
+        <button
+          type="button"
+          onClick={onOpen}
+          aria-label={`${name} の答えを開く`}
+          className="w-full h-full flex items-center justify-center gap-1.5 rounded-xl border-2 border-lamp bg-lamp/15 hover:bg-lamp/30 text-lamp text-sm font-bold transition-colors active:scale-95"
+        >
+          <PencilLine size={15} />
+          答えを開く
+        </button>
+      </div>
+    );
+  }
+  // 受け付け中で、まだ答えが届いていない
+  if (board.phase === 'open') return <div data-share-hide className="w-full h-14" />;
   const tone = board.mark === 'correct' ? 'border-ok bg-ok/10' : board.mark === 'wrong' ? 'border-ng bg-ng/10' : 'border-panel-edge bg-stage';
   return (
-    <div className={`w-full min-h-16 flex items-center justify-center gap-2 rounded-xl border-2 px-2 py-2 transition-colors ${tone}`}>
+    <div className={`w-full min-h-14 flex items-center justify-center gap-2 rounded-xl border-2 px-2 py-2 transition-colors ${tone}`}>
       {board.mark && <span className={`shrink-0 text-2xl font-black leading-none ${board.mark === 'correct' ? 'text-ok' : 'text-ng'}`}>{labels[board.mark]}</span>}
       <span className={`min-w-0 text-center leading-snug wrap-anywhere text-balance [line-break:strict] ${board.text == null ? 'text-sm text-ink-dim' : board.text.length > 6 ? 'text-lg font-bold text-ink' : 'text-2xl font-black text-ink'}`}>
         {board.text ?? '答えなし'}
@@ -186,9 +204,9 @@ export default function PlayerCard({ player, players, rule, questionNo, answerin
   // 問題数の上限に達したら全員止める。休み中は○✕だけ止め、換算はできる（条件は eligibility.js にまとめてある）
   const convertDisabled = canConvert({ rule, players, questionNo }, player.id) != null;
   const cannotJudge = canJudge({ rule, players, questionNo }, player.id) != null;
-  // ボード解答の受け付け中は○✕を止め、締め切ったあとは「印を付ける」に変える（点に入るのは確定したとき）
+  // ボード解答の採点中は、○✕を「印を付ける」に変える（点に入るのは確定したとき）。答えを開いていない人には付けられない
   const marking = board?.phase === 'shown';
-  const disabled = cannotJudge || board?.phase === 'open';
+  const disabled = marking ? !board.canMark : cannotJudge;
   const pressed = (result) => (marking ? board.mark === result : undefined);
 
   const finishBadge =
@@ -295,7 +313,7 @@ export default function PlayerCard({ player, players, rule, questionNo, answerin
       finish={player.finish}
       answering={answering}
       order={order}
-      badges={[...(board?.phase === 'open' && board.sent ? [{ label: '送信済み', tone: 'ok' }] : []), ...finishBadge, ...view.badges]}
+      badges={[...finishBadge, ...view.badges]}
       isSorting={isSorting}
       onRemove={handleRemove}
       onToggleLock={handleToggleLock}
@@ -305,7 +323,7 @@ export default function PlayerCard({ player, players, rule, questionNo, answerin
     >
       <ScoreDisplay view={view} />
       <p className="h-5 text-sm text-ink-dim tabular-nums leading-5">{view.sub ?? ''}</p>
-      {marking && <BoardText board={board} labels={def.labels} />}
+      {board && <BoardBox board={board} labels={def.labels} name={player.name} onOpen={() => dispatch({ type: 'buzz/boardOpen', payload: { targetId: player.id } })} />}
     </PlayerCardShell>
   );
 }

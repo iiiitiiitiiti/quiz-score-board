@@ -3,7 +3,7 @@
 import { getRule, poolKey, isActive, playerView, topZone, FINISH_WON, FINISH_OUT } from '../rules/index.js';
 import { isSlotLocked } from '../rules/aql.js';
 import { canPress } from './eligibility.js';
-import { boardReducer, pruneBoard, restoreBoard, supportsBoard } from './boardAnswer.js';
+import { boardReducer, emptyBoard, hasAnswers, pruneBoard, restoreBoard } from './boardAnswer.js';
 
 export const BUZZ_MODES = ['endless', 'single'];
 
@@ -25,8 +25,8 @@ export function initialBuzz({ boardBoot = randomId(12), mode = 'endless' } = {})
     boardBoot,
     epoch: 0,
     testing: false,
-    board: null, // ボード解答（src/buzzer/boardAnswer.js）。使っていないときは null
-    boardDone: null, // 確定した直前のボード解答 { at: 履歴の timestamp, board }。元に戻すと、印を付け直せる画面へ戻す
+    board: emptyBoard(), // ボード解答の答えの置き場（src/buzzer/boardAnswer.js）。いつもある
+    boardDone: null, // 直前に終わった問題の答え（finishBoard）。その操作を元に戻したときに出し直す
   };
 }
 
@@ -36,7 +36,31 @@ function clearOrder(buzz) {
 }
 
 function clearAll(buzz, app) {
-  return { ...clearOrder(buzz), wrongOut: [], questionNo: app.questionNo, board: null };
+  return { ...clearOrder(buzz), wrongOut: [], questionNo: app.questionNo, board: emptyBoard(buzz.board) };
+}
+
+// その操作で問題が終わるか。終われば集めた答えも片づく
+// 「1問1人まで」の✕は questionNo を進めないので、ここで見分ける
+function endsQuestion(entry, mode) {
+  return entry != null && (['correct', 'through', 'board'].includes(entry.result) || (entry.result === 'wrong' && mode === 'single'));
+}
+
+// 問題を終えた操作（app の今の履歴）と一緒に、集めた答えをしまって空の置き場に替える。元に戻すと出し直せる
+function finishBoard(buzz, app) {
+  const { board, order, baseAt, wrongOut } = buzz;
+  const entry = app.history[app.historyIndex];
+  const boardDone = hasAnswers(board) || entry.result === 'board' ? { at: entry.timestamp, board, order, baseAt, wrongOut } : null;
+  return { ...buzz, boardDone, board: emptyBoard(board) };
+}
+
+// 元に戻すと、今の問題に届いている答えが消えるか。消えるなら画面で確かめてから戻す
+export function undoDropsAnswers(app, buzz) {
+  return hasAnswers(buzz.board) && endsQuestion(app.history[app.historyIndex], buzz.mode);
+}
+
+// スルーすると、届いている答えが戻せない形で消えるか（問題の数を使わないルールのスルーは履歴に残らない）
+export function throughDropsAnswers(app, buzz) {
+  return hasAnswers(buzz.board) && !getRule(app.rule.id).usesQuestions;
 }
 
 function sameWrongOut(a, b) {
@@ -50,14 +74,10 @@ function reconcile(buzz, app) {
   let next = buzz;
 
   if (app.questionNo !== next.questionNo) {
-    next = { ...next, wrongOut: [], questionNo: app.questionNo };
-    // 問題が変わったら、前の問題のボード解答は終わる
-    if (next.board) next = { ...clearOrder(next), board: null };
+    next = { ...next, wrongOut: [], questionNo: app.questionNo, board: emptyBoard(next.board) };
   }
-  if (next.board) {
-    const board = supportsBoard(app.rule) ? pruneBoard(next.board, ids) : null;
-    if (board !== next.board) next = { ...next, board };
-  }
+  const board = pruneBoard(next.board, ids);
+  if (board !== next.board) next = { ...next, board };
 
   // ✕の項目は、その位置の履歴がまだ有効で、同じ人への✕のときだけ残す（undo・削除で外れる）
   const wrongOut = next.wrongOut.filter((w) => {
@@ -116,9 +136,9 @@ export function buzzReducer(buzz, action, prevApp, app) {
   switch (action.type) {
     case 'answer/record': {
       const { playerId, result } = action.payload;
-      if (result === 'correct' || result === 'through') return reconcile(clearAll(buzz, app), app);
+      if (result === 'correct' || result === 'through') return reconcile(clearAll(finishBoard(buzz, app), app), app);
       if (result === 'wrong') {
-        if (buzz.mode === 'single') return reconcile(clearAll(buzz, app), app);
+        if (buzz.mode === 'single') return reconcile(clearAll(finishBoard(buzz, app), app), app);
         const wrongOut = [...buzz.wrongOut, { targetId: playerId, entryIndex: app.historyIndex }];
         const order = buzz.order.filter((o) => o.targetId !== playerId);
         const current = buzz.current === playerId ? null : buzz.current;
@@ -129,6 +149,11 @@ export function buzzReducer(buzz, action, prevApp, app) {
     case 'history/redo': {
       // 進めた entry が✕なら、その人をまた誤答済みにする（同じ問題のとき。問題が変われば reconcile が空にする）
       const entry = app.history[app.historyIndex];
+      if (endsQuestion(entry, buzz.mode)) {
+        const next = finishBoard(buzz, app);
+        // ボード解答の確定は、元に戻したときに押した順も出し直しているので、やり直すときは一緒に消す
+        return reconcile(entry.result === 'board' ? clearOrder(next) : next, app);
+      }
       if (buzz.mode === 'endless' && entry?.result === 'wrong' && app.questionNo === buzz.questionNo
         && !buzz.wrongOut.some((w) => w.entryIndex === app.historyIndex)) {
         return reconcile({ ...buzz, wrongOut: [...buzz.wrongOut, { targetId: entry.playerId, entryIndex: app.historyIndex }] }, app);
@@ -136,12 +161,19 @@ export function buzzReducer(buzz, action, prevApp, app) {
       return reconcile(buzz, app);
     }
     case 'answer/board':
-      return reconcile({ ...clearAll(buzz, app), boardDone: { at: app.history[app.historyIndex].timestamp, board: buzz.board } }, app);
+      return reconcile(clearAll(finishBoard(buzz, app), app), app);
     case 'history/undo': {
       const undone = prevApp.history[prevApp.historyIndex];
+      if (!endsQuestion(undone, buzz.mode)) return reconcile(buzz, app);
+      // 前の問題へ戻る。今の問題の答えは片づけ、前の問題の答えが残っていれば出し直す（番号は新しくする）
+      const board = emptyBoard(buzz.board);
       const done = buzz.boardDone;
-      if (undone?.result !== 'board' || !done || done.at !== undone.timestamp) return reconcile(buzz, app);
-      return reconcile({ ...clearAll(buzz, app), testing: false, board: done.board }, app);
+      // しまった答えは1回出し直したら捨てる（続けて元に戻したとき、別の問題に付けないため）。やり直すとまたしまわれる
+      if (!done || done.at !== undone.timestamp) return reconcile({ ...buzz, board, boardDone: null }, app);
+      const back = { ...buzz, boardDone: null, questionNo: app.questionNo, wrongOut: done.wrongOut, board: { ...done.board, no: board.no } };
+      if (done.board.phase === 'open') return reconcile(back, app);
+      // 確定を元に戻すと、採点の画面と押した順も戻る
+      return reconcile({ ...clearOrder(back), testing: false, order: done.order, baseAt: done.baseAt }, app);
     }
     case 'rule/set':
     case 'scores/reset':
@@ -210,16 +242,21 @@ export function serializeBuzz(buzz) {
 
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 
+const pickOrder = (v) => (Array.isArray(v) ? v.filter((o) => o && typeof o.targetId === 'string' && isNum(o.at)) : []);
+const pickWrongOut = (v) => (Array.isArray(v) ? v.filter((w) => w && typeof w.targetId === 'string' && Number.isInteger(w.entryIndex)) : []);
+
+function restoreDone(saved) {
+  const board = restoreBoard(saved?.board);
+  if (!board || !isNum(saved.at)) return null;
+  return { at: saved.at, board, order: pickOrder(saved.order), baseAt: isNum(saved.baseAt) ? saved.baseAt : null, wrongOut: pickWrongOut(saved.wrongOut) };
+}
+
 // 読み戻し。形の合わない項目は捨て、アプリと突き合わせる
 export function restoreBuzz(saved, app, { boardBoot, mode } = {}) {
   const base = initialBuzz({ boardBoot, mode });
   if (!saved || typeof saved !== 'object') return reconcile({ ...base, questionNo: app.questionNo }, app);
-  const order = Array.isArray(saved.order)
-    ? saved.order.filter((o) => o && typeof o.targetId === 'string' && isNum(o.at))
-    : [];
-  const wrongOut = Array.isArray(saved.wrongOut) && saved.questionNo === app.questionNo
-    ? saved.wrongOut.filter((w) => w && typeof w.targetId === 'string' && Number.isInteger(w.entryIndex))
-    : [];
+  const order = pickOrder(saved.order);
+  const wrongOut = saved.questionNo === app.questionNo ? pickWrongOut(saved.wrongOut) : [];
   return reconcile({
     ...base,
     order,
@@ -229,9 +266,7 @@ export function restoreBuzz(saved, app, { boardBoot, mode } = {}) {
     questionNo: app.questionNo,
     epoch: Number.isInteger(saved.epoch) ? saved.epoch : 0,
     testing: saved.testing === true,
-    board: saved.questionNo === app.questionNo ? restoreBoard(saved.board) : null,
-    boardDone: isNum(saved.boardDone?.at) && restoreBoard(saved.boardDone.board)
-      ? { at: saved.boardDone.at, board: restoreBoard(saved.boardDone.board) }
-      : null,
+    board: (saved.questionNo === app.questionNo ? restoreBoard(saved.board) : null) ?? base.board,
+    boardDone: restoreDone(saved.boardDone),
   }, app);
 }

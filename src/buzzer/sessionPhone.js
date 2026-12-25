@@ -20,12 +20,14 @@ export function createPhoneSession({
   let connId = null;
   let attempt = 0;
   let seq = 0;
-  let pending = null;
+  let pending = null; // 返事を待っている押し・司会の操作
+  let pendingAnswer = null; // 返事を待っている答え。押しと同時に送れるよう別に持つ
   let lastPongAt = 0;
   let pingTimer = null;
   let rebuildTimer = null;
   let watchdog = null;
   let ackTimer = null;
+  let answerTimer = null;
   let stopped = false;
   // 新しい接続の最初の表示は rev に関係なく受け取る（ボードが同じページで作り直すと rev が0から戻るため）
   let freshView = true;
@@ -47,7 +49,8 @@ export function createPhoneSession({
     remote: null, // 司会のリモコンの表示
     hostAsk: false, // 今の司会に交代を頼んで、許可を待っている
     rtt: null,
-    notice: null, // sent / stale / unconfirmed / replaced
+    notice: null, // 押しと司会の操作の知らせ: sent / stale / unconfirmed / replaced
+    answerNotice: null, // 答えの知らせ: sent / stale / unconfirmed
     pressedAt: 0,
     stopReason: null, // full / byHost / version
     error: null, // 名前を足せなかったなどの理由
@@ -63,8 +66,8 @@ export function createPhoneSession({
   }
 
   function clearTimers() {
-    for (const id of [pingTimer, rebuildTimer, watchdog, ackTimer]) if (id != null) clock.clearTimeout(id);
-    pingTimer = rebuildTimer = watchdog = ackTimer = null;
+    for (const id of [pingTimer, rebuildTimer, watchdog, ackTimer, answerTimer]) if (id != null) clock.clearTimeout(id);
+    pingTimer = rebuildTimer = watchdog = ackTimer = answerTimer = null;
   }
 
   function teardown() {
@@ -127,6 +130,8 @@ export function createPhoneSession({
           onSave({ role: s.role, binding: null });
         }
         if (old && old.epoch !== m.epoch && s.notice === 'stale') patch.notice = null;
+        // 間に合わなかった知らせは、次の問題になるか受け付けに戻るまで残す。接続テスト中は board が届かないので触らない
+        if (s.answerNotice === 'stale' && m.board && old?.board && (old.board.no !== m.board.no || old.board.phase !== m.board.phase)) patch.answerNotice = null;
         const bound = m.me?.binding;
         if (bound && JSON.stringify(bound) !== JSON.stringify(s.binding)) {
           patch.binding = bound;
@@ -156,9 +161,17 @@ export function createPhoneSession({
         if (pending && pending.seq === m.seq && m.boot === boot) {
           pending = null;
           if (s.notice === 'unconfirmed' || s.notice === 'sent') set({ notice: null });
+        } else if (pendingAnswer && pendingAnswer.seq === m.seq && m.boot === boot) {
+          pendingAnswer = null;
+          if (s.answerNotice === 'unconfirmed' || s.answerNotice === 'sent') set({ answerNotice: null });
         }
         break;
       case 'stale':
+        if (m.boot === boot && pendingAnswer?.seq === m.seq) {
+          pendingAnswer = null;
+          set({ answerNotice: 'stale' });
+          break;
+        }
         if (m.boot === boot && pending?.seq === m.seq) pending = null;
         if (s.role === 'host') staleHold = true;
         set({ notice: 'stale' });
@@ -169,7 +182,7 @@ export function createPhoneSession({
         break;
       case 'replaced':
         onSave({ role: s.role, binding: null });
-        set({ binding: null, notice: 'replaced' });
+        set({ binding: null, notice: 'replaced', answerNotice: null });
         break;
       case 'hostGranted':
         // 交代を許可された（または司会がいなくなった）。司会のリモコンになる
@@ -229,7 +242,9 @@ export function createPhoneSession({
       sendHello();
       // つなぎ直したあとも押しは送り直さない。最新の view を見て押し直してもらう
       pending = null;
+      pendingAnswer = null;
       if (s.notice === 'sent' || s.notice === 'unconfirmed') set({ notice: null });
+      if (s.answerNotice === 'sent' || s.answerNotice === 'unconfirmed') set({ answerNotice: null });
       ping();
     });
     t.on('data', (id, m) => onData(t, id, m));
@@ -246,18 +261,34 @@ export function createPhoneSession({
     }, REBUILD_MS);
   }
 
-  // 押す人からの送信（押し・答え）。見ていた問題の印を付け、返事が無ければ「確かめられない」にする
-  function sendFromPlayer(t, body = {}) {
+  // 押す。見ていた問題の印を付け、返事が無ければ「確かめられない」にする
+  function press() {
     if (s.link !== 'open' || !s.view || s.role !== 'player') return false;
     seq++;
     pending = { seq };
-    send(msg(t, { seq, boot, boardBoot: s.view.boardBoot, epoch: s.view.epoch, ...body }));
+    send(msg('press', { seq, boot, boardBoot: s.view.boardBoot, epoch: s.view.epoch }));
     set({ notice: 'sent', pressedAt: clock.now() });
     const mine = seq;
     if (ackTimer != null) clock.clearTimeout(ackTimer);
     ackTimer = clock.setTimeout(() => {
       ackTimer = null;
       if (pending?.seq === mine) set({ notice: 'unconfirmed' });
+    }, ACK_WAIT_MS);
+    return true;
+  }
+
+  // ボード解答の答えを送る。box は見ていた答えの置き場の番号
+  function submitAnswer(text) {
+    if (s.link !== 'open' || !s.view?.board || s.role !== 'player') return false;
+    seq++;
+    pendingAnswer = { seq };
+    send(msg('answer', { seq, boot, boardBoot: s.view.boardBoot, box: s.view.board.no, text }));
+    set({ answerNotice: 'sent' });
+    const mine = seq;
+    if (answerTimer != null) clock.clearTimeout(answerTimer);
+    answerTimer = clock.setTimeout(() => {
+      answerTimer = null;
+      if (pendingAnswer?.seq === mine) set({ answerNotice: 'unconfirmed' });
     }, ACK_WAIT_MS);
     return true;
   }
@@ -281,9 +312,9 @@ export function createPhoneSession({
       build();
     },
     // 押す。送れたら true
-    press: () => sendFromPlayer('press'),
+    press,
     // ボード解答の答えを送る。送れたら true
-    submitAnswer: (text) => sendFromPlayer('answer', { text }),
+    submitAnswer,
     // 司会のリモコンの操作。見ていた画面の印を一緒に送り、親機で今の状態と違えば捨ててもらう
     // ○✕の target は省けば答える番の人。一覧から選んだ人に付けるときは渡す。換算は必ず一覧の人を渡す
     command(op, targetId = null) {
@@ -327,12 +358,12 @@ export function createPhoneSession({
     },
     select(binding) {
       onSave({ role: s.role, binding });
-      set({ binding, error: null, notice: null });
+      set({ binding, error: null, notice: null, answerNotice: null });
       send(msg('select', { binding }));
     },
     unselect() {
       onSave({ role: s.role, binding: null });
-      set({ binding: null, error: null, notice: null });
+      set({ binding: null, error: null, notice: null, answerNotice: null });
       send(msg('select', { binding: null }));
     },
     addName(name, teamId = null) {

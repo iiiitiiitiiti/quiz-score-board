@@ -3,8 +3,8 @@ import { Check, ChevronDown, Copy, RefreshCw, UserX, Smartphone, Eye, SkipForwar
 import Tooltip from '../Tooltip.jsx';
 import { joinUrl } from '../../buzzer/boardRuntime.js';
 import { getRule } from '../../rules/index.js';
-import { throughAction, canThrough } from '../../buzzer/actions.js';
-import { canStartBoard, supportsBoard } from '../../buzzer/boardAnswer.js';
+import { canThrough } from '../../buzzer/actions.js';
+import { boardCounts, supportsBoard } from '../../buzzer/boardAnswer.js';
 import { audioReady, subscribeAudio, unlockAudio } from '../../buzzer/sound.js';
 
 const SMALL_BUTTON = 'flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-panel-edge/60 hover:bg-panel-edge text-ink text-sm font-semibold transition-colors active:scale-95 disabled:cursor-not-allowed disabled:opacity-50';
@@ -100,11 +100,14 @@ const MODES = [
 
 // スマホ早押しのパネル: 見出しの行に操作（音・スルー・リセット）、開くと参加用の QR・つながったスマホの一覧・設定
 // 開け閉めは App が覚える（ボードの設定と一緒に保存し、読み込み直しても同じにする）
-export default function BuzzerPanel({ runtime, roomId, app, buzz, dispatch, open, onToggleOpen, onRegenerate }) {
+export default function BuzzerPanel({ runtime, roomId, app, buzz, dispatch, open, onToggleOpen, onThrough, onRegenerate }) {
   const soundOk = useSyncExternalStore(subscribeAudio, audioReady);
   // 問題の数を使うルールのスルーは QuestionBar にある。ここには使わないルールのときだけ出す
   const showThrough = !getRule(app.rule.id).usesQuestions;
   const [copied, setCopied] = useState(false);
+  // ボード解答の採点中は、問題を進める・戻す操作を止める
+  const scoring = buzz.board.phase === 'shown';
+  const answers = boardCounts(app, buzz);
   const url = joinUrl(roomId);
   const info = runtime.session?.getInfo();
   const clients = info?.clients ?? [];
@@ -157,18 +160,18 @@ export default function BuzzerPanel({ runtime, roomId, app, buzz, dispatch, open
             </button>
           )}
           {supportsBoard(app.rule) && (
-            <button type="button" onClick={() => dispatch({ type: 'buzz/boardStart' })} disabled={!canStartBoard(app, buzz)} className={SMALL_BUTTON} title="全員がスマホで答えを書き、締め切ると一斉に表示します">
+            <button type="button" onClick={() => dispatch({ type: 'buzz/boardOpenAll' })} disabled={answers.closed === 0} className={`${SMALL_BUTTON} tabular-nums`} title="スマホで送られた答えを一斉に表示して締め切ります">
               <PencilLine size={15} />
-              ボード解答
+              全員の答えを開く（{answers.sent} / {answers.total}人）
             </button>
           )}
           {showThrough && (
-            <button type="button" onClick={() => dispatch(throughAction(app))} disabled={!canThrough(app) || buzz.board != null} className={SMALL_BUTTON} aria-label="スルー（S キー）">
+            <button type="button" onClick={onThrough} disabled={!canThrough(app) || scoring} className={SMALL_BUTTON} aria-label="スルー（S キー）">
               <SkipForward size={15} />
               スルー
             </button>
           )}
-          <button type="button" onClick={() => dispatch({ type: 'buzz/reset' })} disabled={buzz.board != null} className={SMALL_BUTTON} aria-label="押した順をリセット（R キー）">
+          <button type="button" onClick={() => dispatch({ type: 'buzz/reset' })} disabled={scoring} className={SMALL_BUTTON} aria-label="押した順をリセット（R キー）">
             <RotateCcw size={15} />
             リセット
           </button>
@@ -221,7 +224,7 @@ export default function BuzzerPanel({ runtime, roomId, app, buzz, dispatch, open
                       type="checkbox"
                       role="switch"
                       checked={buzz.testing}
-                      disabled={buzz.board != null}
+                      disabled={scoring}
                       onChange={(e) => dispatch({ type: 'buzz/setTesting', payload: { testing: e.target.checked } })}
                       aria-describedby="buzz-test-help"
                       className="peer sr-only"

@@ -3,7 +3,7 @@ import { getRule, questionLimit, isOver, isDecided, hasNoSlots, boardNote } from
 
 // 得点板のすぐ上の行。問題の数を使うルールでは、今の問題番号と、誰も答えずに次へ進むスルーを帯で出す
 // children には得点板ごとの操作（得点順など）を受け、同じ行の右に並べる
-// paused はボード解答のあいだ。問題はボード解答の確定で進むので、スルーを止める
+// paused はボード解答の採点中。問題はボード解答の確定で進むので、スルーを止める
 // 問題の数を使わないルールでは、全員に同じ試合の状態（前半・後半など。画像にも写す）とその操作だけを出す
 export default function QuestionBar({ rule, players, questionNo, dispatch, paused = false, children = null }) {
   if (!getRule(rule.id).usesQuestions) {

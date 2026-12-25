@@ -1,17 +1,18 @@
 // 親機と子機のあいだのメッセージ（docs/design-buzzer.md「通信の約束」）
 // すべてに v（プロトコル版）と t（種類）を付ける
-export const PROTOCOL_VERSION = 1;
+// 2: 答えの送信に box（置き場の番号）を足し、早押しと答えの状態を並べて送るようにした
+export const PROTOCOL_VERSION = 2;
 export const NAME_MAX = 30;
 export const MAX_PLAYERS = 15;
 export const MAX_VIEWERS = 10;
 export const MAX_HOSTS = 1; // 司会のリモコン（参加用の QR から「司会」を選ぶ）
 export const HOST_OPS = [
   'correct', 'wrong', 'convert', 'through', 'reset', 'undo', 'redo',
-  // ボード解答: 始める・締め切って表示・受け付けに戻す・やめる・残りを全員✕・○✕の印を付ける／外す・確定
-  'boardStart', 'boardClose', 'boardReopen', 'boardCancel', 'boardRestWrong', 'boardCorrect', 'boardWrong', 'boardClear', 'boardCommit',
+  // ボード解答: 1人を開く・全員を開く・受け付けに戻す・残りを全員✕・○✕の印を付ける／外す・確定
+  'boardOpen', 'boardOpenAll', 'boardReopen', 'boardRestWrong', 'boardCorrect', 'boardWrong', 'boardClear', 'boardCommit',
 ];
 // 付ける相手（target）が要る操作
-export const TARGET_OPS = ['correct', 'wrong', 'convert', 'boardCorrect', 'boardWrong', 'boardClear'];
+export const TARGET_OPS = ['correct', 'wrong', 'convert', 'boardOpen', 'boardCorrect', 'boardWrong', 'boardClear'];
 // PeerJS 1.5.5 の JSON は 16,300 バイト以上を送れない。余裕を見てこれを超えたら分ける
 export const PART_BYTES = 15000;
 
@@ -57,9 +58,9 @@ export function checkFromPhone(m) {
       return typeof m.name === 'string' && (m.teamId == null || isStr(m.teamId)) ? m : null;
     case 'press':
       return isInt(m.seq) && isStr(m.boot, 64) && typeof m.boardBoot === 'string' && isInt(m.epoch) ? m : null;
-    // ボード解答の答え。中身の長さと空白は親機でそろえる（cleanAnswer）
+    // ボード解答の答え。box は見ていた置き場の番号。中身の長さと空白は親機でそろえる（cleanAnswer）
     case 'answer':
-      return isInt(m.seq) && isStr(m.boot, 64) && typeof m.boardBoot === 'string' && isInt(m.epoch) && isStr(m.text, 1000) ? m : null;
+      return isInt(m.seq) && isStr(m.boot, 64) && typeof m.boardBoot === 'string' && isInt(m.box) && isStr(m.text, 1000) ? m : null;
     // 司会のリモコンの操作。見ていた画面の印（boardBoot・epoch・stamp・seen＝見ていた答える番）を一緒に送る。○✕は target に付ける人
     case 'cmd':
       return HOST_OPS.includes(m.op) && isInt(m.seq) && isStr(m.boot, 64) && typeof m.boardBoot === 'string'

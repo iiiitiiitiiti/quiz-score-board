@@ -18,9 +18,9 @@ import BoardAnswerBar from './components/buzzer/BoardAnswerBar.jsx';
 import BuzzerSwitchDialog from './components/buzzer/BuzzerSwitchDialog.jsx';
 import { startBuzzer, stopBuzzer, subscribeRuntime, getRuntime } from './buzzer/boardRuntime.js';
 import { loadBuzzerSettings, saveBuzzerSettings } from './buzzer/storage.js';
-import { randomId, orderRows } from './buzzer/logic.js';
+import { randomId, orderRows, undoDropsAnswers, throughDropsAnswers } from './buzzer/logic.js';
 import { keyToBuzzAction } from './buzzer/keys.js';
-import { boardEntry } from './buzzer/boardAnswer.js';
+import { boardEntry, supportsBoard } from './buzzer/boardAnswer.js';
 import { canJudge } from './buzzer/eligibility.js';
 import { throughAction, canThrough } from './buzzer/actions.js';
 import { unlockAudio } from './buzzer/sound.js';
@@ -70,6 +70,18 @@ function App({ store }) {
     if (buzz.mode !== buzzer.mode) updateBuzzer({ mode: buzz.mode });
   }, [buzz.mode, buzzer.mode, updateBuzzer]);
 
+  // 届いている答えが戻せない形で消えるときだけ、確かめてからスルーする
+  const through = useCallback(() => {
+    const { app, buzz: b } = store.getState();
+    if (throughDropsAnswers(app, b) && !window.confirm('スルーしますか？ スマホから届いている答えは消えて、元に戻せません。')) return;
+    store.dispatch(throughAction(app));
+  }, [store]);
+
+  const undo = () => {
+    if (buzzer.enabled && undoDropsAnswers(state, buzz) && !window.confirm('前の問題に戻しますか？ 今の問題に届いている答えは消えます。')) return;
+    dispatch({ type: 'history/undo' });
+  };
+
   // キーボード: O ○・X ✕（答える番の人）・S スルー・R リセット
   const modalOpen = showHelp || winner != null || switching;
   useEffect(() => {
@@ -78,12 +90,12 @@ function App({ store }) {
       const kind = keyToBuzzAction(e, { modalOpen });
       if (!kind) return;
       const { app, buzz: b } = store.getState();
-      // ボード解答のあいだは早押しの操作を止める
-      if (b.board) return;
+      // ボード解答の採点中は早押しの操作を止める
+      if (b.board.phase === 'shown') return;
       if (kind === 'reset') store.dispatch({ type: 'buzz/reset' });
       else if (kind === 'through') {
         if (!canThrough(app)) return;
-        store.dispatch(throughAction(app));
+        through();
       } else {
         if (b.current == null || canJudge(app, b.current) != null) return;
         store.dispatch({ type: 'answer/record', payload: { playerId: b.current, result: kind } });
@@ -92,7 +104,7 @@ function App({ store }) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [buzzer.enabled, modalOpen, store]);
+  }, [buzzer.enabled, modalOpen, store, through]);
 
   const confirmSwitch = (resetScores) => {
     const enabling = !buzzer.enabled;
@@ -121,12 +133,13 @@ function App({ store }) {
   // 着順はカードの名前のところに出す（帯は置かない）
   const buzzOrder = buzzer.enabled ? Object.fromEntries(orderRows(buzz, state).map((r) => [r.targetId, r])) : null;
 
-  // ボード解答のあいだは、カードに答えを出し、元に戻す・やり直しを止める
-  const boardOn = buzzer.enabled && buzz.board != null;
+  // ボード解答: カードに答えの枠を出す。採点中（1人以上を開いたあと）は、元に戻す・やり直しを止める
+  const boardOn = buzzer.enabled && supportsBoard(state.rule);
+  const scoring = boardOn && buzz.board.phase === 'shown';
   const boardOf = boardOn ? (id) => boardEntry(state, buzz, id) : null;
 
-  const canUndo = !boardOn && state.historyIndex >= 0;
-  const canRedo = !boardOn && state.historyIndex < state.history.length - 1;
+  const canUndo = !scoring && state.historyIndex >= 0;
+  const canRedo = !scoring && state.historyIndex < state.history.length - 1;
 
   const usesTeams = getRule(state.rule.id).usesTeams ?? false;
   const pool = state[poolKey(state.rule)];
@@ -201,7 +214,7 @@ function App({ store }) {
           <div data-share-hide className="ml-auto flex items-center gap-1">
             <Tooltip label="元に戻す">
               <button
-                onClick={() => dispatch({ type: 'history/undo' })}
+                onClick={undo}
                 disabled={!canUndo}
                 className="flex items-center gap-1 px-3 py-2 rounded-xl text-sm font-semibold bg-panel text-ink hover:bg-panel-edge disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                 aria-label="元に戻す"
@@ -300,11 +313,10 @@ function App({ store }) {
             dispatch={dispatch}
             open={buzzer.panelOpen}
             onToggleOpen={() => updateBuzzer({ panelOpen: !buzzer.panelOpen })}
+            onThrough={through}
             onRegenerate={handleRegenerate}
           />
         )}
-
-        {boardOn && <BoardAnswerBar app={state} buzz={buzz} dispatch={dispatch} />}
 
         {usesTeams ? (
           <TeamBoard dispatch={dispatch} teams={state.teams} slots={state.slots} rule={state.rule} questionNo={state.questionNo} answeringId={buzzer.enabled ? buzz.current : null} buzzOrder={buzzOrder} editable={canEditTeams(state)} onWinner={setWinner} />
@@ -316,10 +328,13 @@ function App({ store }) {
             answeringId={buzzer.enabled ? buzz.current : null}
             buzzOrder={buzzOrder}
             boardOf={boardOf}
+            scoring={scoring}
             dispatch={dispatch}
             onWinner={(p) => setWinner({ name: p.name, summary: playerView(state.rule, p, state.players).summary })}
           />
         )}
+
+        {scoring && <BoardAnswerBar app={state} buzz={buzz} dispatch={dispatch} />}
       </div>
     </div>
 

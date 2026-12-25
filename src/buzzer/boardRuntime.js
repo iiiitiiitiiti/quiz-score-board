@@ -1,6 +1,7 @@
 // ボードでスマホ早押しを動かす部品。Peer・タイマー・音・二重起動の鍵・画面の消灯防止を
 // モジュールで1つだけ持つ（React の StrictMode で effect が2回走っても増えないように）
-import { playBuzz } from './sound.js';
+import { playSound } from './sound.js';
+import { soundCue } from './soundCue.js';
 import { currentRelay, loadRelay } from './ice.js';
 
 const listeners = new Set();
@@ -69,13 +70,14 @@ function onVisible() {
   if (document.visibilityState === 'visible' && runtime.session) requestWakeLock();
 }
 
-// 1番が決まった（押した順が空から1件になった）ら鳴らす
+// 早押しの1番・○・✕の音。カード・キーボード・司会のリモコンのどこから操作しても、状態の変化を見て鳴らす
 function watchSound(store) {
-  let prev = store.getState().buzz.order.length;
+  let prev = store.getState();
   return store.subscribe(() => {
-    const { order } = store.getState().buzz;
-    if (prev === 0 && order.length > 0) playBuzz();
-    prev = order.length;
+    const next = store.getState();
+    const cue = soundCue(prev, next);
+    prev = next;
+    if (cue) playSound(cue);
   });
 }
 

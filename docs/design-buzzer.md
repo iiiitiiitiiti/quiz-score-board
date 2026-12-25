@@ -56,7 +56,8 @@ flowchart LR
 | `src/buzzer/sessionPhone.js` | 子機の接続管理。つなぎ直し・表示状態の受け取り |
 | `src/buzzer/transportPeer.js` | PeerJS だけを触る薄い層 |
 | `src/buzzer/storage.js` | 設定・部屋ID・子機の選択・早押し状態の保存 |
-| `src/buzzer/sound.js` | 1番が決まったときの音（Web Audio） |
+| `src/buzzer/sound.js` | 1番・○・✕の音を作る（Web Audio） |
+| `src/buzzer/soundCue.js` | 前後の状態から、どの音を鳴らすかを決める純関数 |
 | `src/buzzer/boardRuntime.js` | ボードで session・二重起動の鍵・消灯防止・音をモジュールで1つだけ持つ |
 | `src/buzzer/actions.js` | パネル・キーボード・子機・リモコンで共通の小さな道具（スルーの action・秒差と順位の書式） |
 | `src/store/root.js` | `appReducer` を包む root reducer |
