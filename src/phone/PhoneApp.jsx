@@ -433,7 +433,11 @@ function Buzzer({ session, s, tabs = null }) {
         <p className="text-2xl font-black text-lamp tabular-nums">{me?.score ?? ''}</p>
       </header>
       {tabs}
-      <p className={`px-4 pt-2 pb-3 text-center text-2xl font-black min-h-[3.5rem] ${TONE[status.tone]}`} aria-live="assertive">
+      {/* スマホを横に持つと真ん中はボタンで埋まるので、文字はボタンの左の空きに出す（幅はボタンの半分 26vh を引いた残り） */}
+      <p
+        className={`px-4 pt-2 pb-3 text-center text-2xl font-black min-h-[3.5rem] [@media(max-height:480px)]:w-[calc(50vw-26vh)] [@media(max-height:480px)]:text-left [@media(max-height:480px)]:text-lg [@media(max-height:480px)]:leading-snug ${TONE[status.tone]}`}
+        aria-live="assertive"
+      >
         {status.text}
       </p>
       </div>

@@ -5,6 +5,7 @@ const PICK = 'flex flex-col items-center gap-1.5 rounded-xl border-2 p-2 transit
 const pickTone = (on) => (on ? 'border-lamp bg-lamp/10 text-ink font-bold' : 'border-transparent text-ink-dim');
 
 // 押す画面の下から出す設定。画面全体は覆わず、上に見えているボタンはこの間も押せる
+// スマホを横に持つと画面より高くなるので、中をスクロールさせて「閉じる」は上に残す
 export default function ButtonSettings({ look, onChange, onClose, sheetRef }) {
   const dialogRef = useDialog(onClose);
   const color = colorOf(look);
@@ -19,9 +20,9 @@ export default function ButtonSettings({ look, onChange, onClose, sheetRef }) {
       role="dialog"
       aria-modal="false"
       aria-labelledby="button-settings-title"
-      className="sheet-in fixed inset-x-0 bottom-0 z-40 mx-auto max-w-md rounded-t-2xl bg-panel border-t border-panel-edge shadow-[0_-8px_24px_rgb(0_0_0/0.12)] px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] flex flex-col gap-3 select-none"
+      className="sheet-in fixed inset-x-0 bottom-0 z-40 mx-auto max-w-md max-h-[100dvh] overflow-y-auto overscroll-contain rounded-t-2xl bg-panel border-t border-panel-edge shadow-[0_-8px_24px_rgb(0_0_0/0.12)] px-4 pb-[max(1rem,env(safe-area-inset-bottom))] flex flex-col gap-3 select-none"
     >
-      <div className="flex items-center">
+      <div className="sticky top-0 z-10 bg-panel pt-3 flex items-center">
         <h2 id="button-settings-title" className="flex-1 font-bold">ボタンの設定</h2>
         <button type="button" data-autofocus onClick={onClose} className="px-4 py-2.5 rounded-lg text-sm font-bold bg-panel-edge/60 active:bg-panel-edge">
           閉じる

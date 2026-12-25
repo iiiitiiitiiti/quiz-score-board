@@ -25,8 +25,9 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* 100vh にすると iPhone の Safari ではアドレスバーの分だけ画面より長くなり、入力欄を閉じたあとに上へずれたまま戻らない */
 #root {
-  min-height: 100vh;
+  min-height: 100dvh;
 }
 
 /* スマホの早押しボタン: 縁（下の影）のある丸いボタン。押している間は沈む
